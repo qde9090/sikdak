@@ -452,7 +452,7 @@ function setSync(s,err){const ch=s!==syncState||(err||'')!==syncErr;syncState=s;
 function renderSyncChip(){
  const c=$('#syncChip');
  if(gsOn()){const un=gsUnsent(),m={ok:[un?'warn':'',un?`구글시트 미전송 ${n0(un)}건`:'구글시트 '+(gsLast?fmt(gsLast).slice(11,16):'연결됨')],err:['warn',`시트 연결 대기 · 이 기기에 저장 중${un?' · 미전송 '+n0(un)+'건':''}`],off:['warn','구글시트 연결 중']}[gsState];c.className='chip '+m[0];c.querySelector('span').textContent=m[1];return}
- const map={off:['warn','공유폴더 미설정'],perm:['warn','공유폴더 다시 연결 필요'],err:['warn','연결 대기 · 이 PC에 저장 중'],ok:['',lastSync?'동기화 '+fmt(lastSync).slice(11,16):'공유폴더 연결됨']};
+ const map={off:['warn',window.showDirectoryPicker?'공유폴더 미설정':'구글 시트 미설정'],perm:['warn','공유폴더 다시 연결 필요'],err:['warn','연결 대기 · 이 PC에 저장 중'],ok:['',lastSync?'동기화 '+fmt(lastSync).slice(11,16):'공유폴더 연결됨']};
  const[k,t]=map[syncState];c.className='chip '+k;c.querySelector('span').textContent=t;
 }
 async function initFolder(){
