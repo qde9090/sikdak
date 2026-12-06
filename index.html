@@ -1,0 +1,986 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<!--LSLZ--><script id="lsLZsrc">
+/* 딸깍 저장소 압축 (2026-11-26 사용자: "5MB는 너무 적지 · 압축으로 해")
+   크롬 저장소(localStorage, 바탕화면 딸깍이가 같이 쓰는 약 5MB)에 큰 값(2만 자 이상)을 압축해서 넣고, 읽을 때 자동으로 풂.
+   - 모든 딸깍이(보고딸깍 · 전표딸깍 · 깍비서와 그 안 프로그램 · 외상대 · 관리딸깍 · 식사딸깍)가 이 코드를 맨 먼저 실행해야 함
+     (이 코드가 없는 옛 딸깍이 파일은 압축된 값을 못 읽음 → 딸깍백업의 옛 파일을 열지 말 것)
+   - 방식: UTF-8 바이트 → LZW(16비트 코드) → 15비트씩 글자(32~32799, 서로게이트 영역 안 씀) · 앞에 "\u0002LZ1:<코드 수>:" 표시
+   - 넣기 전에 풀어 보고 원래 값과 같을 때만 압축본을 저장 (다르면 원래 값 그대로)
+   - 읽을 때 풀지 못하면 원래 값을 그대로 돌려주고 오류 기록 (값을 지우거나 바꾸지 않음)
+   - 저장 공간 계산은 Storage.prototype.__raw (압축된 실제 크기)로 */
+(function () {
+  if (typeof Storage === "undefined" || Storage.prototype.__lz) return;
+  const P = Storage.prototype, rawGet = P.getItem, rawSet = P.setItem, MK = "\u0002LZ1:", MIN = 20000;
+  const te = new TextEncoder(), td = new TextDecoder();
+  function enc(str) {
+    const b = te.encode(str), n = b.length, codes = [];
+    if (!n) return MK + "0:";
+    const dict = new Map(); let next = 256, w = b[0];
+    for (let i = 1; i < n; i++) {
+      const c = b[i], k = w * 256 + c, v = dict.get(k);
+      if (v !== undefined) { w = v; continue; }
+      codes.push(w); if (next < 65536) dict.set(k, next++); w = c;
+    }
+    codes.push(w);
+    // 16비트 코드 → 15비트 글자
+    let out = "", acc = 0, bits = 0; const parts = [];
+    for (let i = 0; i < codes.length; i++) {
+      acc = (acc << 16) | codes[i]; bits += 16;
+      while (bits >= 15) { bits -= 15; parts.push(((acc >>> bits) & 0x7fff) + 32); }
+      acc &= (1 << bits) - 1;
+      if (parts.length >= 8192) { out += String.fromCharCode.apply(null, parts); parts.length = 0; }
+    }
+    if (bits > 0) parts.push(((acc << (15 - bits)) & 0x7fff) + 32);
+    out += String.fromCharCode.apply(null, parts);
+    return MK + codes.length + ":" + out;
+  }
+  function dec(s) {
+    const p = s.indexOf(":", MK.length), cnt = +s.slice(MK.length, p), d = s.slice(p + 1);
+    if (!(cnt >= 0) || p < 0) throw new Error("압축 머리 이상");
+    if (!cnt) return "";
+    const codes = new Uint16Array(cnt); let acc = 0, bits = 0, ci = 0;
+    for (let i = 0; i < d.length && ci < cnt; i++) {
+      acc = (acc << 15) | ((d.charCodeAt(i) - 32) & 0x7fff); bits += 15;
+      if (bits >= 16) { bits -= 16; codes[ci++] = (acc >>> bits) & 0xffff; acc &= (1 << bits) - 1; }
+    }
+    if (ci !== cnt) throw new Error("압축 길이 이상");
+    const pre = new Int32Array(65536), last = new Uint8Array(65536), first = new Uint8Array(65536), len = new Int32Array(65536);
+    for (let i = 0; i < 256; i++) { pre[i] = -1; last[i] = i; first[i] = i; len[i] = 1; }
+    let total = 0; // 출력 길이 먼저 계산할 수 없으므로 늘려 가며 씀
+    let out = new Uint8Array(Math.max(1024, cnt * 3)), next = 256, prev = -1;
+    const put = (code) => { const L = len[code]; if (total + L > out.length) { const o = new Uint8Array(Math.max(out.length * 2, total + L)); o.set(out); out = o; } let c = code; for (let j = total + L - 1; j >= total; j--) { out[j] = last[c]; c = pre[c]; } total += L; };
+    for (let i = 0; i < cnt; i++) {
+      const code = codes[i];
+      if (prev < 0) { if (code > 255) throw new Error("압축 첫 코드 이상"); put(code); prev = code; continue; }
+      let fb;
+      if (code < next) fb = first[code];
+      else if (code === next) fb = first[prev];
+      else throw new Error("압축 코드 이상");
+      if (next < 65536) { pre[next] = prev; last[next] = fb; first[next] = first[prev]; len[next] = len[prev] + 1; next++; }
+      put(code); prev = code;
+    }
+    return td.decode(out.subarray(0, total));
+  }
+  const cache = new Map(); // key → {raw, val}  (큰 값을 읽을 때마다 다시 풀지 않게)
+  P.getItem = function (k) {
+    const v = rawGet.call(this, k);
+    if (v == null || v.charCodeAt(0) !== 2 || !v.startsWith(MK)) return v;
+    const ck = this === window.localStorage ? cache.get(k) : null;
+    if (ck && ck.raw === v) return ck.val;
+    try { const val = dec(v); if (this === window.localStorage) cache.set(k, { raw: v, val }); return val; }
+    catch (e) { try { (self.__lg || parent.__lg)(e, "lsLZ:" + k); } catch (_) {} return v; }
+  };
+  P.setItem = function (k, v) {
+    v = String(v);
+    if (this === window.localStorage) cache.delete(k);
+    if (v.length >= MIN && this === window.localStorage) {
+      try { const c = enc(v); if (c.length < v.length * 0.9 && dec(c) === v) { rawSet.call(this, k, c); cache.set(k, { raw: c, val: v }); return; } } catch (e) { try { (self.__lg || parent.__lg)(e, "lsLZset:" + k); } catch (_) {} }
+    }
+    return rawSet.call(this, k, v);
+  };
+  const rawRemove = P.removeItem, rawClear = P.clear;
+  P.removeItem = function (k) { if (this === window.localStorage) cache.delete(k); return rawRemove.call(this, k); };
+  P.clear = function () { if (this === window.localStorage) cache.clear(); return rawClear.call(this); };
+  P.__raw = rawGet; P.__lz = 1;
+  window.__lsLZ = { enc, dec, MIN };
+  // 안에 넣는 프로그램(srcdoc)도 같은 압축 코드를 맨 앞에 (깍비서 · 2026-11-26)
+  window.lzWrap = function (h) { const el = document.getElementById("lsLZsrc"), s = el ? "<script>" + el.textContent + "<\/script>" : ""; h = String(h); return /<head[^>]*>/i.test(h) ? h.replace(/<head[^>]*>/i, (m) => m + s) : s + h; };
+  // 이미 들어 있는 큰 값도 한 번 압축해 둠 (처음 한 번 · 각 값은 풀어 보고 같을 때만)
+  setTimeout(function () { try { const L = window.localStorage, ks = []; for (let i = 0; i < L.length; i++) ks.push(L.key(i)); for (const k of ks) { const v = rawGet.call(L, k); if (v && v.length >= MIN && !v.startsWith(MK)) P.setItem.call(L, k, v); } } catch (e) {} }, 1500);
+})();
+</script><!--/LSLZ-->
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>식사딸깍</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#406d62">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='.5' y='.5' width='23' height='23' rx='5.5' fill='%23406d62'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' transform='translate(3.4 4) scale(.72)'%3E%3Cpath d='M3 12h18a9 9 0 0 1-18 0Z'/%3E%3Cpath d='M8 3l3 7M16 3l-3 7'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root{--font:"함초롬돋움","HCR Dotum","맑은 고딕","Malgun Gothic",sans-serif;
+--bg:#f5f6f4;--panel:#fff;--ink:#303a3a;--sub:#6f7976;--line:#e3e7e3;--accent:#406d62;--accent2:#31594f;--soft:#eaf2ee;
+--warn:#91682e;--warnsoft:#f6efe2;--bad:#b15c52;--badsoft:#f7e9e6;--shadow:0 1px 2px rgba(30,40,40,.05),0 6px 18px rgba(30,40,40,.06)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161a19;--panel:#1f2523;--ink:#e3e8e6;--sub:#9aa5a1;--line:#2f3734;--accent:#5f9a8a;--accent2:#4d8676;--soft:#24312d;--warn:#d0a560;--warnsoft:#33291b;--bad:#e08b80;--badsoft:#3a2422;--shadow:none}}
+:root[data-theme="dark"]{--bg:#161a19;--panel:#1f2523;--ink:#e3e8e6;--sub:#9aa5a1;--line:#2f3734;--accent:#5f9a8a;--accent2:#4d8676;--soft:#24312d;--warn:#d0a560;--warnsoft:#33291b;--bad:#e08b80;--badsoft:#3a2422;--shadow:none}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);word-break:keep-all;-webkit-tap-highlight-color:transparent}
+button,input,select{font-family:var(--font)}
+button{font-size:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+[hidden]{display:none!important}
+.sub{color:var(--sub)}
+/* header */
+header{height:64px;display:flex;align-items:center;gap:12px;padding:0 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:11px;white-space:nowrap}
+.logo{width:38px;height:38px;border-radius:10px;background:var(--accent);display:grid;place-items:center;color:#fff;flex:none}
+.brand h1{font-size:20px;margin:0;line-height:1.1}
+.brand small{display:block;color:var(--sub);font-size:12px}
+.version{font-size:11px;padding:2px 7px;border-radius:6px;background:var(--soft);color:var(--accent);align-self:flex-start;margin-top:4px}
+.clock{margin:0 auto;font-variant-numeric:tabular-nums;color:var(--sub);white-space:nowrap;font-size:15px}
+.toolbar{display:flex;gap:8px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:var(--soft);color:var(--accent);font-size:13px;white-space:nowrap;border:0}
+.chip i{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.chip.warn{background:var(--warnsoft);color:var(--warn)}
+.chip.bad{background:var(--badsoft);color:var(--bad)}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:9px 16px;white-space:nowrap;line-height:1.2}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.pri:hover{background:var(--accent2)}
+.btn.badc{color:var(--bad)}
+.btn.sm{padding:6px 11px;font-size:13px;border-radius:8px}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.icon{padding:8px 10px;display:grid;place-items:center}
+.banner{padding:10px 20px;background:var(--badsoft);color:var(--bad);font-size:14px}
+.banner.warn{background:var(--warnsoft);color:var(--warn)}
+.banner button{margin-left:10px}
+/* kiosk */
+.kiosk{height:calc(100vh - 64px);padding:22px;display:flex}
+.kiosk.hasbanner{height:calc(100vh - 64px - 42px)}
+.kcard{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden;position:relative;user-select:none;-webkit-user-select:none}
+.center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
+.center h1{font-size:46px;margin:0;line-height:1.2}
+.center .lead{font-size:24px;margin:0;color:var(--sub)}
+.tapring{width:170px;height:170px;border-radius:50%;background:var(--soft);display:grid;place-items:center;position:relative;color:var(--accent);margin-bottom:8px}
+.tapring::after{content:"";position:absolute;inset:-16px;border-radius:50%;border:2px solid var(--accent);opacity:0;animation:ring 2.4s ease-out infinite}
+@keyframes ring{0%{transform:scale(.82);opacity:.55}100%{transform:scale(1.18);opacity:0}}
+@media (prefers-reduced-motion:reduce){.tapring::after{animation:none}}
+.kfoot{display:flex;gap:14px;justify-content:center;align-items:center;padding:14px;border-top:1px solid var(--line);color:var(--sub);font-size:16px}
+.pick{flex:1;display:flex;flex-direction:column;padding:26px 30px 22px;gap:16px;min-height:0}
+.phead{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.phead h2{font-size:38px;margin:2px 0 0;line-height:1.2}
+.phead .hint{font-size:16px}
+.pagerwrap{flex:1;display:flex;align-items:stretch;gap:10px;min-height:150px}
+.pager{flex:1;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+.pager::-webkit-scrollbar{display:none}
+.page{flex:0 0 100%;scroll-snap-align:start;display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:4px}
+.num{border:2px solid var(--line);background:var(--bg);border-radius:22px;font-size:68px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;font-variant-numeric:tabular-nums;line-height:1;gap:8px;transition:transform .08s}
+.num:active{transform:scale(.97)}
+.num small{font-size:19px;font-weight:400;color:var(--sub)}
+.num.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.num.on small{color:#fff}
+.num .was{position:absolute;top:10px;right:12px;font-size:13px;font-style:normal;font-weight:400;padding:2px 8px;border-radius:999px;background:var(--warnsoft);color:var(--warn)}
+.arrow{width:54px;border:1px solid var(--line);background:var(--panel);border-radius:16px;font-size:30px;color:var(--sub)}
+.arrow:disabled{opacity:.25}
+.dots{display:flex;justify-content:center;gap:10px}
+.dot{padding:9px 20px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-size:16px;white-space:nowrap}
+.dot.on{background:var(--soft);color:var(--accent);border-color:var(--accent);font-weight:700}
+.pickbar{display:flex;align-items:center;gap:14px}
+.pickbar .sel{font-size:26px;margin-right:auto;white-space:nowrap}
+.pickbar .sel b{color:var(--accent);font-size:34px}
+.big{font-size:24px;padding:18px 44px;border-radius:16px}
+.timer{position:absolute;left:0;top:0;height:5px;background:var(--accent);transition:width 1s linear}
+.check{width:150px;height:150px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;animation:pop .35s ease-out}
+.check.bad{background:var(--bad)}
+.check.warn{background:var(--warn)}
+@keyframes pop{0%{transform:scale(.6);opacity:0}100%{transform:scale(1);opacity:1}}
+.month{font-size:22px;margin:6px 0 0;padding:10px 22px;border-radius:999px;background:var(--soft);color:var(--accent)}
+/* 카드 인식 모션: 카드가 리더기 쪽으로 다가가고 전파가 깜빡임 */
+.tapring svg{animation:cardin 2.2s ease-in-out infinite}
+@keyframes cardin{0%{transform:translateX(-22px);opacity:.55}35%{transform:translateX(0);opacity:1}100%{transform:translateX(0);opacity:1}}
+.tapring.wake{animation:wake .5s cubic-bezier(.3,1.6,.5,1)}
+@keyframes wake{0%{transform:scale(.6);opacity:0}100%{transform:scale(1);opacity:1}}
+@media (prefers-reduced-motion:reduce){.tapring svg,.tapring.wake{animation:none}}
+/* 대기 화면 (소개 영상) */
+.saver{position:fixed;inset:0;z-index:40;background:#e6f3ea;cursor:pointer;animation:fadein .4s ease-out}
+.saver iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+.saver .hint{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);background:rgba(255,255,255,.94);color:#235a41;padding:12px 28px;border-radius:999px;font-size:20px;font-weight:700;white-space:nowrap;box-shadow:0 6px 24px rgba(35,90,65,.18);animation:breathe 2.4s ease-in-out infinite}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.6}}
+/* admin */
+.admin{max-width:1260px;margin:0 auto;padding:20px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto}
+.tab{padding:11px 18px;border:0;background:none;border-bottom:2px solid transparent;color:var(--sub);white-space:nowrap;font-size:15px}
+.tab.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:700}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 20px;box-shadow:var(--shadow);margin-bottom:16px}
+.panel h3{margin:0 0 4px;font-size:17px}
+.panel .desc{color:var(--sub);font-size:13px;margin:0 0 12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.row.sp{justify-content:space-between}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow)}
+.kpi span{color:var(--sub);font-size:13px;white-space:nowrap}
+.kpi b{display:block;font-size:28px;font-variant-numeric:tabular-nums;line-height:1.3}
+.kpi small{color:var(--sub);font-size:12px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--sub);font-weight:400;font-size:13px;background:var(--bg)}
+td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
+tr.tot td{font-weight:700;background:var(--soft);color:var(--accent);border-bottom:0}
+tr.x td{color:var(--sub);text-decoration:line-through}
+.bartrack{background:var(--soft);border-radius:5px;height:10px;min-width:140px}
+.bar{height:10px;border-radius:5px;background:var(--accent)}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:6px;background:var(--soft);color:var(--accent);white-space:nowrap}
+.tag.s{background:var(--bg);color:var(--sub);border:1px solid var(--line)}
+.tag.w{background:var(--warnsoft);color:var(--warn)}
+.tag.b{background:var(--badsoft);color:var(--bad)}
+.set{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:13px 0;border-bottom:1px solid var(--line)}
+.set:last-child{border-bottom:0}
+.set .t b{display:block;font-weight:700}
+.set .t span{color:var(--sub);font-size:13px}
+.sw{position:relative;display:inline-block;width:50px;height:28px;flex:none}
+.sw input{opacity:0;width:0;height:0;position:absolute}
+.sw span{position:absolute;inset:0;background:var(--line);border-radius:999px;transition:.2s;cursor:pointer}
+.sw span::before{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw input:checked+span{background:var(--accent)}
+.sw input:checked+span::before{transform:translateX(22px)}
+.sw input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+input[type=text],input[type=date],input[type=time],select{font-size:15px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+input.card{font-family:Consolas,"D2Coding",monospace;width:150px}
+/* modal */
+.mbg{position:fixed;inset:0;background:rgba(20,28,26,.45);display:grid;place-items:center;z-index:50;padding:16px}
+.modal{background:var(--panel);border-radius:20px;max-width:520px;width:100%;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.25);max-height:92vh;overflow:auto;animation:pop .2s ease-out}
+.modal.wide{max-width:860px}
+.modal.kio{max-width:680px;padding:34px;text-align:center}
+.modal h3{margin:0 0 8px;font-size:21px}
+.modal.kio h3{font-size:28px}
+.modal.kio .msg{font-size:26px;font-weight:700;margin:18px 0 10px;color:var(--warn)}
+.modal.kio .mbtns{justify-content:center}
+.modal.kio .mbtns .btn{font-size:22px;padding:16px 36px;border-radius:14px}
+.mbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:20px;flex-wrap:wrap}
+.pindots{display:flex;justify-content:center;gap:14px;margin:18px 0}
+.pindots span{width:16px;height:16px;border-radius:50%;border:2px solid var(--accent)}
+.pindots span.f{background:var(--accent)}
+.pinkeys{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:300px;margin:0 auto}
+.pinkeys button{height:62px;border-radius:14px;border:1px solid var(--line);background:var(--bg);font-size:24px}
+.pinkeys button.k2{font-size:16px}
+.numgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:12px 0}
+.numgrid button{height:56px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-size:22px;font-weight:700}
+.numgrid button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 20px;border-radius:12px;z-index:80;font-size:15px;box-shadow:0 8px 30px rgba(0,0,0,.2);max-width:calc(100vw - 32px);text-align:center}
+.toast.bad{background:var(--bad);color:#fff}
+@media (max-width:820px){
+ header{padding:0 12px;height:auto;min-height:64px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}
+ .clock,#devChip,.brand small{display:none}
+ .kpis{grid-template-columns:repeat(2,1fr)}
+ .admin{padding:16px}
+ .kiosk{padding:12px}
+ .num{font-size:40px;border-radius:14px}.num small{font-size:14px}
+ .page{gap:8px}.arrow{display:none}
+ .center h1{font-size:30px}.phead h2{font-size:26px}
+ .big{font-size:18px;padding:14px 22px}
+ .pickbar .sel{font-size:18px}
+}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand">
+  <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h18a9 9 0 0 1-18 0Z"/><path d="M8 3l3 7M15 3l-2 7"/></svg></div>
+  <div><h1>식사딸깍</h1><small>카드 한 번, 인원 한 번.</small></div><span class="version">0.1</span>
+ </div>
+ <div class="clock" id="clock"></div>
+ <div class="toolbar">
+  <button class="chip warn" id="syncChip"><i></i><span>공유폴더 미설정</span></button>
+  <span class="chip" id="devChip"></span>
+  <button class="btn" id="viewBtn">관리</button>
+  <button class="btn icon" id="fsBtn" aria-label="전체 화면"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+ </div>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main id="kiosk" class="kiosk"><div class="kcard" id="kbox"></div></main>
+<main id="admin" class="admin" hidden></main>
+
+<script>
+"use strict";
+/* ───────── 기본 도구 ───────── */
+const $=s=>document.querySelector(s);
+const pad=n=>String(n).padStart(2,'0');
+const fmt=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const nowStr=()=>fmt(new Date());
+const parseTs=ts=>new Date(ts.replace(' ','T'));
+const curMonth=()=>nowStr().slice(0,7);
+const today=()=>nowStr().slice(0,10);
+const prevMonthOf=m=>{const[y,mm]=m.split('-').map(Number);const d=new Date(y,mm-2,1);return `${d.getFullYear()}-${pad(d.getMonth()+1)}`};
+const monthLabel=m=>`${m.slice(0,4)}년 ${Number(m.slice(5))}월`;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const n0=n=>Number(n||0).toLocaleString('ko-KR');
+const rid=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
+const hex=buf=>[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');
+const HAS_SUBTLE=!!(window.crypto&&crypto.subtle);
+function sha256js(str){ // crypto.subtle을 못 쓸 때의 대체 SHA-256
+ const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+ const b=new TextEncoder().encode(str),l=b.length,n=((l+9+63)>>6)<<6,m=new Uint8Array(n);m.set(b);m[l]=0x80;
+ const dv=new DataView(m.buffer);dv.setUint32(n-4,l*8>>>0);dv.setUint32(n-8,Math.floor(l/0x20000000));
+ let H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];const W=new Uint32Array(64);const r=(x,k)=>x>>>k|x<<32-k;
+ for(let o=0;o<n;o+=64){for(let i=0;i<16;i++)W[i]=dv.getUint32(o+i*4);for(let i=16;i<64;i++)W[i]=(r(W[i-15],7)^r(W[i-15],18)^W[i-15]>>>3)+W[i-16]+(r(W[i-2],17)^r(W[i-2],19)^W[i-2]>>>10)+W[i-7];
+  let[a,bb,c,d,e,f,g,h]=H;for(let i=0;i<64;i++){const t1=h+(r(e,6)^r(e,11)^r(e,25))+(e&f^~e&g)+K[i]+W[i]|0,t2=(r(a,2)^r(a,13)^r(a,22))+(a&bb^a&c^bb&c)|0;h=g;g=f;f=e;e=d+t1|0;d=c;c=bb;bb=a;a=t1+t2|0}
+  H=H.map((v,i)=>v+[a,bb,c,d,e,f,g,h][i]|0)}
+ return H.map(v=>(v>>>0).toString(16).padStart(8,'0')).join('');
+}
+async function sha(s){return HAS_SUBTLE?hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))):sha256js(s)}
+const P='sikdak.';
+const ls={get(k,d){try{const v=localStorage.getItem(P+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
+ set(k,v){try{localStorage.setItem(P+k,JSON.stringify(v));return true}catch(e){toast('이 PC 저장 공간에 저장하지 못했습니다. 관리자에게 알려 주세요.','bad');return false}}};
+let toastT;
+function toast(msg,kind){let t=$('#toast');if(!t){t=document.createElement('div');t.id='toast';document.body.appendChild(t)}t.className='toast '+(kind||'');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3200)}
+const ICON={
+ card:'<svg width="78" height="78" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2.5" y="6" width="13" height="9" rx="1.6"/><path d="M5 12h4"/><path d="M18 8.5a5 5 0 0 1 0 7M20.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
+ check:'<svg width="76" height="76" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+ x:'<svg width="70" height="70" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+ bang:'<svg width="70" height="70" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v9M12 18.5v.5"/></svg>'
+};
+
+/* ───────── 설정 · 데이터 ───────── */
+const DEFAULT_TIMES={아침:['07:00','09:00'],점심:['11:30','13:30'],저녁:['17:30','19:30']};
+const MAXQ=15;
+let cfg=Object.assign({deviceId:rid(),deviceName:'식당 탭',voice:true,sayName:true,showMonth:true,sampleOn:true,startView:'kiosk',saverOn:true,saverSec:30,
+ times:DEFAULT_TIMES,pin:null,pinFail:0,pinLock:0,lastReport:'',companiesUpdated:0,n:0,lastH:''},ls.get('cfg',{}));
+const saveCfg=()=>ls.set('cfg',cfg);
+saveCfg();
+let companies=ls.get('companies',null)||Array.from({length:10},(_,i)=>({id:'c'+(i+1),name:'테스트'+(i+1),card:String(1001+i).padStart(10,'0'),active:true}));
+ls.set('companies',companies);
+let own=ls.get('events',[]);          // 이 장치가 만든 실제 기록 (공유폴더로 나감)
+let sample=ls.get('sample',null);     // 시험 데이터 (이 PC에만, 공유폴더로 나가지 않음)
+let remote=new Map();                 // 다른 장치 기록 dev → {name,events}
+let problems=[];                      // 검증 문제
+
+/* 시험 데이터: 테스트1~10, 최근 3개월, 월 1,200명 이상 */
+function mulberry32(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function genSample(){
+ const R=mulberry32(20261122),now=new Date(),out=[];let k=0;
+ const base=[332,258,207,149,97,73,53,31,18,11];
+ for(let back=2;back>=0;back--){
+  const first=new Date(now.getFullYear(),now.getMonth()-back,1),Y=first.getFullYear(),M=first.getMonth();
+  const days=[];for(let d=1;d<=31;d++){const dt=new Date(Y,M,d);if(dt.getMonth()!==M)break;if(dt.getDay()!==0)days.push(d)}
+  const tg=base.map(b=>Math.round(b*(0.86+R()*0.28)));
+  if(back===1)tg[6]=289+Math.floor(R()*23);          // 테스트7: 가끔 300명 가까이
+  if(back===0)tg[8]=Math.round(tg[8]*1.6);
+  const s=tg.reduce((a,b)=>a+b,0);if(s<1240)tg[0]+=1240-s+Math.floor(R()*25);
+  tg.forEach((target,ci)=>{
+   const w=days.map(()=>0.35+R()),sw=w.reduce((a,b)=>a+b,0);
+   const alloc=w.map(x=>Math.floor(target*x/sw));let rem=target-alloc.reduce((a,b)=>a+b,0);
+   while(rem-->0)alloc[Math.floor(R()*days.length)]++;
+   days.forEach((d,di)=>{
+    let q=alloc[di];
+    while(q>0){
+     const g=Math.min(q,MAXQ,target>180?2+Math.floor(R()*10):target>60?1+Math.floor(R()*6):1+Math.floor(R()*3));q-=g;
+     const r=R();const [h0,m0]=r<.05?[7,5]:r<.76?[11,30]:[17,30];
+     const dt=new Date(Y,M,d,h0,m0+Math.floor(R()*110),Math.floor(R()*60));
+     if(dt>now)continue;
+     const id='s'+(k++);
+     out.push({id,ts:fmt(dt),dev:'sample',kind:'reg',cid:'c'+(ci+1),name:'테스트'+(ci+1),qty:g,sample:true});
+     const z=R();
+     if(z<.012&&g>1)out.push({id:'s'+(k++),ts:fmt(new Date(+dt+35000)),dev:'sample',kind:'fix',ref:id,cid:'c'+(ci+1),qty:g-1,reason:'1분 내 재선택',by:'현장',sample:true});
+     else if(z>.994)out.push({id:'s'+(k++),ts:fmt(new Date(+dt+600000)),dev:'sample',kind:'cancel',ref:id,cid:'c'+(ci+1),reason:'중복 태그',by:'관리자',sample:true});
+    }
+   });
+  });
+ }
+ return out;
+}
+if(!sample){sample=genSample();ls.set('sample',sample)}
+
+/* 기록 → 확정 내역 */
+let _rec=null;
+function allEvents(){
+ const m=new Map();
+ const push=e=>{if(!m.has(e.id))m.set(e.id,e)};
+ own.forEach(push);remote.forEach(v=>v.events.forEach(push));gsRemote.forEach(v=>v.events.forEach(push));
+ if(cfg.sampleOn)sample.forEach(push);
+ return [...m.values()];
+}
+function buildRecords(){
+ const ev=allEvents(),regs=new Map();
+ for(const e of ev)if(e.kind==='reg')regs.set(e.id,{id:e.id,ts:e.ts,dev:e.dev,cid:e.cid,name:e.name,qty:e.qty,orig:e.qty,status:'유효',sample:!!e.sample,changes:[]});
+ ev.filter(e=>e.kind!=='reg').sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0).forEach(e=>{
+  const r=regs.get(e.ref);if(!r||r.status==='취소')return;
+  if(e.kind==='fix'){r.qty=e.qty;r.status='수정'}else if(e.kind==='cancel')r.status='취소';
+  r.changes.push(e);
+ });
+ return [...regs.values()].sort((a,b)=>a.ts<b.ts?1:a.ts>b.ts?-1:0);
+}
+const records=()=>_rec||(_rec=buildRecords());
+function dirty(){_rec=null;if(view==='kiosk'&&kstate==='idle')renderKiosk();if(view==='admin'&&(atab==='month'||atab==='log'))renderAdmin()}
+const cname=(cid,fallback)=>(companies.find(c=>c.id===cid)||{}).name||fallback||cid;
+function monthStats(m,upToDay){const map=new Map();for(const r of records()){if(r.status==='취소'||!r.ts.startsWith(m)||(upToDay&&Number(r.ts.slice(8,10))>upToDay))continue;const s=map.get(r.cid)||{n:0,qty:0,name:r.name};s.n++;s.qty+=r.qty;map.set(r.cid,s)}return map}
+function dayStats(d){let n=0,qty=0;for(const r of records())if(r.status!=='취소'&&r.ts.startsWith(d)){n++;qty+=r.qty}return{n,qty}}
+const toMin=v=>{const[h,m]=v.split(':').map(Number);return h*60+m};
+function mealOf(ts){const t=toMin(ts.slice(11,16));for(const[k,[a,b]]of Object.entries(cfg.times)){const s=toMin(a),e=toMin(b);if(s<e?t>=s&&t<e:t>=s||t<e)return k}return '정규시간 외'}
+
+/* 기록 추가 (장치별 해시 사슬) */
+const chainStr=e=>e.prev+'|'+JSON.stringify([e.id,e.ts,e.dev,e.n,e.kind,e.cid||'',e.qty||0,e.ref||'',e.reason||'',e.by||'']);
+let q=Promise.resolve();
+function addEvent(o){
+ const p=q.then(async()=>{
+  const e=Object.assign({id:rid(),ts:nowStr(),dev:cfg.deviceId,n:cfg.n+1},o);
+  e.prev=cfg.lastH;e.h=await sha(chainStr(e));
+  own.push(e);
+  if(!ls.set('events',own)){own.pop();throw new Error('이 PC에 저장하지 못했습니다')}
+  cfg.n=e.n;cfg.lastH=e.h;saveCfg();dirty();setTimeout(()=>{syncNow();gsSync()},50);
+  return e;
+ });
+ q=p.catch(()=>{});
+ return p;
+}
+async function verifyChain(list){
+ const s=[...list].sort((a,b)=>a.n-b.n);let prev='';
+ for(let i=0;i<s.length;i++){const e=s[i];if(e.n!==i+1||e.prev!==prev||await sha(chainStr(e))!==e.h)return false;prev=e.h}
+ return true;
+}
+async function verifyAll(){
+ const p=[];
+ if(!await verifyChain(own))p.push('이 장치의 기록이 프로그램 밖에서 바뀐 흔적이 있습니다.');
+ const seen=ls.get('seen',{});
+ for(const[dev,v]of [...remote,...gsRemote]){
+  if(!await verifyChain(v.events))p.push(`장치 "${v.name}"의 기록 검증에 실패했습니다.`);
+  const mx=v.events.reduce((a,e)=>Math.max(a,e.n||0),0);
+  if(seen[dev]&&mx<seen[dev])p.push(`장치 "${v.name}"의 기록 수가 줄었습니다 (${seen[dev]}건 → ${mx}건).`);
+  else seen[dev]=mx;
+ }
+ ls.set('seen',seen);problems=p;renderBanner();
+}
+
+/* ───────── 음성 ───────── */
+let koVoice=null;
+function loadVoice(){if(!window.speechSynthesis)return;const vs=speechSynthesis.getVoices();koVoice=vs.find(v=>/^ko/i.test(v.lang))||null}
+if(window.speechSynthesis){speechSynthesis.onvoiceschanged=loadVoice;loadVoice()}
+function speak(t){if(!cfg.voice||!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='ko-KR';if(koVoice)u.voice=koVoice;u.rate=1.05;speechSynthesis.speak(u)}
+const who=name=>cfg.sayName?name+', ':'';
+
+/* ───────── 공유폴더 동기화 ───────── */
+let dirH=null,syncState='off',lastSync=null,syncing=false,ownWritten=-1,remoteSig='',syncErr='';
+function idb(){return new Promise((res,rej)=>{const r=indexedDB.open('sikdak',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function idbGet(k){const db=await idb();return new Promise(res=>{const r=db.transaction('kv').objectStore('kv').get(k);r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)})}
+async function idbSet(k,v){const db=await idb();return new Promise(res=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res(true);t.onerror=()=>res(false)})}
+// 상태가 바뀔 때만 설정 화면을 다시 그림 (5초마다 다시 그리면 입력 중이던 칸이 지워짐)
+function setSync(s,err){const ch=s!==syncState||(err||'')!==syncErr;syncState=s;syncErr=err||'';renderSyncChip();if(ch&&view==='admin'&&atab==='set')renderAdmin()}
+function renderSyncChip(){
+ const c=$('#syncChip');
+ if(gsOn()){const un=gsUnsent(),m={ok:[un?'warn':'',un?`구글시트 미전송 ${n0(un)}건`:'구글시트 '+(gsLast?fmt(gsLast).slice(11,16):'연결됨')],err:['warn',`시트 연결 대기 · 이 기기에 저장 중${un?' · 미전송 '+n0(un)+'건':''}`],off:['warn','구글시트 연결 중']}[gsState];c.className='chip '+m[0];c.querySelector('span').textContent=m[1];return}
+ const map={off:['warn','공유폴더 미설정'],perm:['warn','공유폴더 다시 연결 필요'],err:['warn','연결 대기 · 이 PC에 저장 중'],ok:['',lastSync?'동기화 '+fmt(lastSync).slice(11,16):'공유폴더 연결됨']};
+ const[k,t]=map[syncState];c.className='chip '+k;c.querySelector('span').textContent=t;
+}
+async function initFolder(){
+ try{dirH=await idbGet('dir')}catch(e){dirH=null}
+ if(!dirH){setSync('off');return}
+ const p=await dirH.queryPermission({mode:'readwrite'});
+ if(p==='granted'){setSync('ok');syncNow()}else setSync('perm');
+}
+async function pickFolder(){
+ if(!window.showDirectoryPicker){toast('이 브라우저는 폴더 연결을 지원하지 않습니다. Chrome 또는 Edge로 여세요.','bad');return}
+ try{dirH=await showDirectoryPicker({id:'sikdak',mode:'readwrite'});await idbSet('dir',dirH);ownWritten=-1;setSync('ok');await syncNow();toast('공유폴더를 연결했습니다.')}
+ catch(e){if(e.name!=='AbortError')toast('폴더를 연결하지 못했습니다: '+e.message,'bad')}
+}
+async function reconnect(){if(!dirH)return pickFolder();try{if(await dirH.requestPermission({mode:'readwrite'})==='granted'){setSync('ok');ownWritten=-1;syncNow()}}catch(e){toast('다시 연결하지 못했습니다.','bad')}}
+async function writeJson(name,obj){const fh=await dirH.getFileHandle(name,{create:true});const w=await fh.createWritable();await w.write(JSON.stringify(obj));await w.close()}
+async function syncNow(){
+ if(!dirH||syncing||syncState==='perm'||syncState==='off')return;
+ syncing=true;
+ try{
+  const ownName=`식사기록_${cfg.deviceId}.json`;
+  if(ownWritten!==own.length){await writeJson(ownName,{app:'식사딸깍',ver:1,device:cfg.deviceId,name:cfg.deviceName,updated:nowStr(),events:own});ownWritten=own.length}
+  const next=new Map();let remoteC=null;const bad=[];const texts=[];
+  for await(const[name,h]of dirH.entries()){
+   if(h.kind!=='file')continue;
+   try{
+    if(name.startsWith('식사기록_')&&name.endsWith('.json')){
+     const raw=await(await h.getFile()).text();const d=JSON.parse(raw);
+     if(d.device===cfg.deviceId){
+      const last=d.events&&d.events.length?d.events[d.events.length-1].h:'';
+      if(!d.events||d.events.length!==own.length||last!==(own.length?own[own.length-1].h:'')){ownWritten=-1;bad.push('공유폴더에 있는 이 장치 기록이 바깥에서 바뀌어 다시 썼습니다.')}
+      continue;
+     }
+     next.set(d.device,{name:d.name||'이름 없는 장치',events:Array.isArray(d.events)?d.events:[]});texts.push(name+'\n'+raw);
+    }else if(name==='업체설정.json')remoteC=JSON.parse(await(await h.getFile()).text());
+   }catch(e){bad.push(`"${name}" 파일을 읽지 못했습니다.`)}
+  }
+  if(remoteC&&remoteC.updated>cfg.companiesUpdated&&Array.isArray(remoteC.companies)){companies=remoteC.companies;cfg.companiesUpdated=remoteC.updated;ls.set('companies',companies);saveCfg();draft=null;_rec=null;if(view==='admin')renderAdmin()}
+  else if(cfg.companiesUpdated&&(!remoteC||remoteC.updated<cfg.companiesUpdated))await writeJson('업체설정.json',{updated:cfg.companiesUpdated,by:cfg.deviceName,companies});
+  const sig=await sha(texts.sort().join('\n\u0000'));   // 파일 내용이 한 글자라도 바뀌면 다시 검증
+  if(sig!==remoteSig){remoteSig=sig;remote=next;await verifyAll();dirty()}
+  if(bad.length){bad.forEach(b=>toast(b,'bad'))}
+  lastSync=new Date();setSync('ok');
+ }catch(e){setSync('err',e.message)}
+ finally{syncing=false}
+}
+setInterval(syncNow,5000);
+
+/* ───────── 구글 시트 동기화 (Apps Script 웹 앱) ─────────
+   · 보내기: 이 기기 기록 중 시트가 아직 받지 않은 것(n > gsAck)만, 순번대로. 시트는 빈 번호 없이 이어지는 것만 받음
+   · 받기: 시트 행 번호(gsRows) 이후의 새 행만 → 다른 기기 기록으로 합침, 사슬 검증
+   · 업체설정: 마지막에 저장한 것이 기준 (공유폴더와 같은 규칙)                                   */
+let gsState='off',gsErr='',gsLast=null,gsBusy=false,gsAgain=false,gsRows=0,gsRemote=new Map();
+const gsOn=()=>!!cfg.gsUrl;
+const gsUnsent=()=>own.filter(e=>e.n>(cfg.gsAck||0)).length;
+const GS_URL=/^https:\/\/script\.google\.com\/(macros|a\/macros\/[^/]+)\/s\/[\w-]+\/exec$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/\S*$/;
+function setGs(s,err){const ch=s!==gsState||(err||'')!==gsErr;gsState=s;gsErr=err||'';renderSyncChip();if(ch&&view==='admin'&&atab==='set')renderAdmin()}
+async function gsSync(){
+ if(!gsOn())return;
+ if(gsBusy){gsAgain=true;return}
+ gsBusy=true;gsAgain=false;let more=false;
+ try{
+  const send=own.filter(e=>e.n>(cfg.gsAck||0)).sort((a,b)=>a.n-b.n).slice(0,300);
+  const body={key:cfg.gsKey||'',dev:cfg.deviceId,name:cfg.deviceName,from:gsRows,events:send};
+  const coSent=cfg.companiesUpdated>(cfg.gsCoUp||0)?cfg.companiesUpdated:0;
+  if(coSent)body.companies={updated:coSent,by:cfg.deviceName,list:companies};
+  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),25000);
+  let d;
+  try{const r=await fetch(cfg.gsUrl,{method:'POST',body:JSON.stringify(body),signal:ctl.signal});d=await r.json()}
+  catch(e){throw new Error(e.name==='AbortError'?'응답 시간 초과':'인터넷 또는 주소 확인 필요')}
+  finally{clearTimeout(tm)}
+  if(!d||!d.ok)throw new Error((d&&d.error)||'시트 응답 오류');
+  if(typeof d.ackN!=='number'||!Array.isArray(d.rows))throw new Error('Apps Script 버전이 맞지 않습니다');
+  if(d.ackN>cfg.n)toast(`시트에 이 기기 기록이 ${n0(d.ackN)}건 있는데 이 기기에는 ${n0(cfg.n)}건뿐입니다. 관리자에게 알려 주세요.`,'bad');
+  cfg.gsAck=Math.min(d.ackN,cfg.n);
+  if(coSent)cfg.gsCoUp=Math.max(cfg.gsCoUp||0,coSent);
+  let changed=false;
+  for(const e of d.rows){
+   if(!e||e.dev===cfg.deviceId)continue;
+   let v=gsRemote.get(e.dev);if(!v){v={name:e.devName||'이름 없는 장치',events:[]};gsRemote.set(e.dev,v)}
+   if(e.devName)v.name=e.devName;v.events.push(e);changed=true;
+  }
+  gsRows=d.from+d.count;more=!!d.more||gsUnsent()>0&&send.length===300;
+  const rc=d.companies;
+  if(rc&&rc.updated>cfg.companiesUpdated&&Array.isArray(rc.list)&&rc.list.length){companies=rc.list;cfg.companiesUpdated=rc.updated;cfg.gsCoUp=rc.updated;ls.set('companies',companies);draft=null;_rec=null;changed=true}
+  saveCfg();gsLast=new Date();setGs('ok');
+  if(changed){await verifyAll();dirty();if(view==='admin'&&atab!=='set')renderAdmin()}
+ }catch(e){setGs('err',e.message)}
+ finally{gsBusy=false;if(more||gsAgain)setTimeout(gsSync,300)}
+}
+function gsReset(){gsRows=0;gsRemote=new Map();_rec=null}
+setInterval(gsSync,30000);
+window.addEventListener('online',()=>gsSync());
+
+/* ───────── 화면 전환 · 공통 ───────── */
+let view='kiosk',atab='month',selMonth=null,logDate=null,logCo='',draft=null,lastAct=Date.now();
+function renderBanner(){
+ const b=$('#banner');
+ if(problems.length){b.className='banner';b.innerHTML='기록 검증 경고 · '+problems.map(esc).join(' / ');b.hidden=false}
+ else b.hidden=true;
+ $('#kiosk').classList.toggle('hasbanner',!b.hidden);
+}
+function setView(v){
+ view=v;$('#kiosk').hidden=v!=='kiosk';$('#admin').hidden=v!=='admin';
+ $('#viewBtn').textContent=v==='admin'?'등록 화면':'관리';
+ if(v==='admin'){draft=null;renderAdmin()}else toIdle();
+}
+$('#viewBtn').onclick=async()=>{if(view==='admin')setView('kiosk');else await openAdmin()};
+$('#fsBtn').onclick=()=>{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})};
+$('#syncChip').onclick=()=>{if(gsOn()){gsSync();toast('구글시트와 주고받는 중입니다.');return}if(syncState==='perm')reconnect();else if(syncState==='ok'||syncState==='err')syncNow();else if(view==='admin'){atab='set';renderAdmin()}else toast('관리 → 설정에서 공유폴더를 지정하세요.')};
+function tickClock(){const d=new Date();$('#clock').textContent=`${d.getMonth()+1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})  ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`}
+setInterval(tickClock,1000);tickClock();
+['pointerdown','keydown'].forEach(t=>document.addEventListener(t,()=>lastAct=Date.now(),true));
+setInterval(()=>{if(view==='admin'&&Date.now()-lastAct>5*60000){closeModal();setView('kiosk');toast('5분 동안 사용이 없어 관리 화면을 잠갔습니다.')}},15000);
+
+/* 모달 */
+let modalClose=null;
+function modal({title='',body='',buttons=[],cls='',onOpen,onClose}){
+ closeModal();
+ const bg=document.createElement('div');bg.className='mbg';
+ bg.innerHTML=`<div class="modal ${cls}" role="dialog" aria-modal="true">${title?`<h3>${title}</h3>`:''}<div class="mbody">${body}</div>${buttons.length?`<div class="mbtns">${buttons.map((b,i)=>`<button class="btn ${b.cls||''}" data-i="${i}">${b.label}</button>`).join('')}</div>`:''}</div>`;
+ document.body.appendChild(bg);
+ const close=()=>{if(!bg.isConnected)return;bg.remove();if(modalClose===close)modalClose=null;onClose&&onClose()};
+ modalClose=close;
+ bg.querySelectorAll('.mbtns .btn').forEach(el=>el.onclick=async()=>{const b=buttons[+el.dataset.i];const r=b.act?await b.act(bg):undefined;if(r!==false)close()});
+ onOpen&&onOpen(bg,close);
+ return close;
+}
+const closeModal=()=>modalClose&&modalClose();
+
+/* ───────── 관리자 PIN ───────── */
+async function pbk(pin,salt){if(!HAS_SUBTLE){let h=salt+'|'+pin;for(let i=0;i<3000;i++)h=sha256js(h+pin);return 'js:'+h}const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:150000,hash:'SHA-256'},key,256))}
+function pinPad(title,sub){return new Promise(res=>{
+ let v='',done=false;
+ const finish=x=>{if(done)return;done=true;res(x);closeModal()};
+ modal({title,cls:'',body:`<p class="sub" style="text-align:center;margin:0">${sub}</p><div class="pindots">${'<span></span>'.repeat(6)}</div>
+  <div class="pinkeys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-k="${n}">${n}</button>`).join('')}<button class="k2" data-k="del">지우기</button><button data-k="0">0</button><button class="k2" data-k="esc">닫기</button></div>`,
+  onClose:()=>finish(null),
+  onOpen:(bg)=>{
+   const draw=()=>bg.querySelectorAll('.pindots span').forEach((s,i)=>s.classList.toggle('f',i<v.length));
+   const key=k=>{if(k==='esc')return finish(null);if(k==='del')v=v.slice(0,-1);else if(v.length<6)v+=k;draw();if(v.length===6)setTimeout(()=>finish(v),120)};
+   bg.querySelectorAll('.pinkeys button').forEach(b=>b.onclick=()=>key(b.dataset.k));
+   bg.tabIndex=-1;bg.focus();
+   bg.addEventListener('keydown',e=>{if(/^[0-9]$/.test(e.key))key(e.key);else if(e.key==='Backspace')key('del');else if(e.key==='Escape')key('esc');e.stopPropagation()});
+  }});
+})}
+async function openAdmin(){
+ if(!cfg.pin){
+  const a=await pinPad('관리자 PIN 만들기','처음 한 번, 숫자 6자리를 정하세요');if(!a)return;
+  const b=await pinPad('관리자 PIN 만들기','한 번 더 입력하세요');if(!b)return;
+  if(a!==b){toast('두 PIN이 다릅니다. 다시 해 주세요.','bad');return}
+  const salt=rid();cfg.pin={salt,h:await pbk(a,salt)};saveCfg();toast('관리자 PIN을 저장했습니다.');
+ }else{
+  if(cfg.pinLock>Date.now()){toast(`입력 오류가 반복되었습니다. ${Math.ceil((cfg.pinLock-Date.now())/1000)}초 뒤 다시 시도하세요.`,'bad');return}
+  const p=await pinPad('관리자 확인','PIN 6자리를 입력하세요');if(!p)return;
+  if(await pbk(p,cfg.pin.salt)!==cfg.pin.h){cfg.pinFail++;if(cfg.pinFail>=5){cfg.pinLock=Date.now()+60000;cfg.pinFail=0}saveCfg();toast('PIN이 맞지 않습니다.','bad');return}
+  cfg.pinFail=0;saveCfg();
+ }
+ setView('admin');maybeMonthReport();
+}
+
+/* ───────── 등록 화면 (키오스크) ───────── */
+let kstate='idle',pick=null,pickT=null,backT=null;
+function toIdle(){clearTimeout(backT);clearInterval(pickT);pick=null;kstate='idle';renderKiosk()}
+function renderKiosk(){
+ if(kstate!=='idle')return;
+ const t=dayStats(today());
+ $('#kbox').innerHTML=`<div class="center"><div class="tapring">${ICON.card}</div><h1>카드를 찍어주세요</h1><p class="lead">업체 카드를 리더기에 대면 인원 선택 화면이 열립니다</p></div>
+ <div class="kfoot"><span class="chip">${esc(mealOf(nowStr()))}</span><span>오늘 ${n0(t.n)}건 · ${n0(t.qty)}명</span></div>`;
+}
+function kmsg(kind,title,sub,ms=3500){
+ clearInterval(pickT);pick=null;kstate='msg';
+ $('#kbox').innerHTML=`<div class="center"><div class="check ${kind}">${kind==='bad'?ICON.x:ICON.bang}</div><h1>${esc(title)}</h1><p class="lead">${esc(sub||'')}</p></div>`;
+ clearTimeout(backT);backT=setTimeout(toIdle,ms);
+}
+/* 대기 화면: 입력이 없으면 소개 영상, 화면을 누르면 카드 화면, 카드를 찍으면 바로 등록 */
+let saverEl=null;
+function showSaver(){
+ if(saverEl)return;
+ saverEl=document.createElement('div');saverEl.className='saver';
+ saverEl.innerHTML='<iframe src="'+(IS_APP?'saver.html':'보고/식사딸깍_진행보고.html')+'?kiosk=1" title="식사딸깍 소개 영상" tabindex="-1"></iframe><div class="hint">화면을 누르거나 카드를 찍어주세요</div>';
+ saverEl.addEventListener('click',()=>hideSaver(true));
+ document.body.appendChild(saverEl);
+}
+function hideSaver(wake){
+ if(!saverEl)return;saverEl.remove();saverEl=null;lastAct=Date.now();
+ if(wake&&view==='kiosk'&&kstate==='idle'){renderKiosk();const r=document.querySelector('.tapring');if(r){r.classList.add('wake');setTimeout(()=>r.classList.remove('wake'),600)}}
+}
+setInterval(()=>{
+ if(saverEl||!cfg.saverOn||view!=='kiosk'||kstate!=='idle'||modalClose||document.hidden)return;
+ if(Date.now()-lastAct>cfg.saverSec*1000)showSaver();
+},1000);
+function onCard(raw){
+ const code=String(raw).trim();if(!code)return;
+ if(saverEl)hideSaver(false);
+ if(view!=='kiosk')return;
+ if(modalClose){return}
+ if(kstate==='pick'){toast('진행 중인 입력을 먼저 확인하거나 취소하세요.');return}
+ if(kstate!=='idle')toIdle();
+ const c=companies.find(x=>x.card===code);
+ if(!c){kmsg('bad','등록되지 않은 카드입니다','관리자에게 카드 연결을 요청하세요');speak('등록되지 않은 카드입니다');return}
+ if(!c.active){kmsg('bad',`${c.name} · 사용 중지된 업체입니다`,'관리자에게 문의하세요');speak('사용 중지된 업체입니다');return}
+ const recent=records().find(r=>r.cid===c.id&&r.status!=='취소'&&!r.sample&&Date.now()-parseTs(r.ts)<60000);
+ if(recent)return retag(c,recent);
+ startPick(c,'new');
+}
+function retag(c,r){
+ const MSG='실수로 인원을 오입력 하셨다면 재선택 부탁드립니다.';
+ let auto;
+ modal({cls:'kio',title:`${esc(c.name)} · 1분 안에 다시 찍으셨습니다`,
+  body:`<div class="msg">${MSG}</div><p class="sub" style="font-size:19px;margin:0">방금 등록 · ${esc(r.ts.slice(11,19))} · <b style="color:var(--ink)">${r.qty}명</b></p>`,
+  buttons:[{label:'닫기'},{label:'재선택',cls:'pri',act:()=>{setTimeout(()=>startPick(c,'fix',r),0)}}],
+  onOpen:()=>{auto=setTimeout(closeModal,30000)},onClose:()=>clearTimeout(auto)});
+ speak(MSG);
+}
+function startPick(c,mode,ref){
+ clearTimeout(backT);
+ const prev=ref?ref.qty:null;
+ pick={c,mode,ref,sel:null,left:30};kstate='pick';
+ const pages=[0,1,2].map(p=>`<div class="page">${[1,2,3,4,5].map(i=>{const n=p*5+i;return `<button class="num" data-n="${n}">${n}<small>명</small>${n===prev?'<em class="was">이전</em>':''}</button>`}).join('')}</div>`).join('');
+ $('#kbox').innerHTML=`<div class="timer" id="ptimer" style="width:100%"></div>
+ <div class="pick">
+  <div class="phead"><div><div class="sub">${mode==='fix'?'인원 재선택':esc(mealOf(nowStr()))+' · '+nowStr().slice(11,16)}</div>
+   <h2>${esc(c.name)} ${mode==='fix'?`· 이전 ${prev}명`:'확인되었습니다'}</h2></div>
+   <div class="sub hint">인원을 누르세요 · 옆으로 밀면 6명 이상</div></div>
+  <div class="pagerwrap"><button class="arrow" data-go="-1" aria-label="이전 인원">‹</button><div class="pager" id="pager">${pages}</div><button class="arrow" data-go="1" aria-label="다음 인원">›</button></div>
+  <div class="dots">${['1–5','6–10','11–15'].map((l,i)=>`<button class="dot${i?'':' on'}" data-p="${i}">${l}명</button>`).join('')}</div>
+  <div class="pickbar"><div class="sel" id="psel">인원을 선택하세요</div><button class="btn big" id="pcancel">취소</button><button class="btn pri big" id="pok" disabled>확인</button></div>
+ </div>`;
+ const pager=$('#pager');
+ bindPager(pager);
+ $('#kbox').querySelectorAll('.num').forEach(b=>b.onclick=()=>{pick.sel=+b.dataset.n;pick.left=30;
+  $('#kbox').querySelectorAll('.num').forEach(x=>x.classList.toggle('on',x===b));
+  $('#psel').innerHTML=`선택 <b>${pick.sel}명</b>`;$('#pok').disabled=false});
+ $('#kbox').querySelectorAll('.dot').forEach(b=>b.onclick=()=>goPage(+b.dataset.p));
+ $('#kbox').querySelectorAll('.arrow').forEach(b=>b.onclick=()=>goPage(curPage()+ +b.dataset.go));
+ $('#pcancel').onclick=()=>{toIdle()};
+ $('#pok').onclick=confirmPick;
+ updateArrows(0);
+ if(prev&&prev>5)setTimeout(()=>goPage(Math.ceil(prev/5)-1,true),30);
+ speak(mode==='fix'?'인원을 다시 선택해 주세요':who(c.name)+'확인되었습니다');
+ clearInterval(pickT);
+ pickT=setInterval(()=>{if(!pick)return clearInterval(pickT);pick.left--;const t=$('#ptimer');if(t)t.style.width=(pick.left/30*100)+'%';
+  if(pick.left<=0){kmsg('warn','시간이 지나 입력이 취소되었습니다','다시 카드를 찍어 주세요');speak('입력이 취소되었습니다')}},1000);
+}
+const curPage=()=>{const p=$('#pager');return p?Math.round(p.scrollLeft/p.clientWidth):0};
+function goPage(p,instant){const el=$('#pager');if(!el)return;p=Math.max(0,Math.min(2,p));el.scrollTo({left:p*el.clientWidth,behavior:instant?'auto':'smooth'});if(pick)pick.left=30;updateArrows(p)}
+function updateArrows(p){document.querySelectorAll('.dot').forEach((d,i)=>d.classList.toggle('on',i===p));const a=document.querySelectorAll('.arrow');if(a.length){a[0].disabled=p===0;a[1].disabled=p===2}}
+function bindPager(el){
+ let down=null,moved=false;
+ el.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button!==0)return;down={x:e.clientX,s:el.scrollLeft};moved=false;el.style.scrollSnapType='none'});
+ const move=e=>{if(!down)return;const dx=e.clientX-down.x;if(Math.abs(dx)>8)moved=true;el.scrollLeft=down.s-dx};
+ const up=e=>{if(!down)return;const dx=e.clientX-down.x,w=el.clientWidth;let p=Math.round(down.s/w);if(dx<-w*.12)p++;else if(dx>w*.12)p--;down=null;el.style.scrollSnapType='';goPage(p)};
+ window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);
+ el.addEventListener('click',e=>{if(moved){e.stopPropagation();e.preventDefault();moved=false}},true);
+ let st;el.addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>{updateArrows(curPage());if(pick)pick.left=30},80)},{passive:true});
+}
+async function confirmPick(){
+ if(!pick||!pick.sel)return;
+ const p=pick;pick=null;clearInterval(pickT);
+ if(p.mode==='fix'&&p.sel===p.ref.qty){kmsg('warn',`${p.c.name} · ${p.sel}명 그대로입니다`,'인원 변경이 없습니다',3000);return}
+ try{
+  if(p.mode==='new')await addEvent({kind:'reg',cid:p.c.id,name:p.c.name,qty:p.sel});
+  else await addEvent({kind:'fix',ref:p.ref.id,cid:p.c.id,qty:p.sel,reason:'1분 내 재선택',by:'현장'});
+ }catch(err){kmsg('bad','저장하지 못했습니다','관리자에게 알려 주세요 · '+err.message,8000);speak('저장하지 못했습니다. 관리자에게 알려 주세요');return}
+ autoBackup();
+ const m=(monthStats(curMonth()).get(p.c.id)||{qty:0}).qty;
+ const fixed=p.mode==='fix';
+ kstate='done';
+ $('#kbox').innerHTML=`<div class="center"><div class="check">${ICON.check}</div><h1>${esc(p.c.name)} · ${p.sel}명</h1><p class="lead">${fixed?'수정되었습니다':'확인되었습니다'}</p>
+  ${cfg.showMonth?`<p class="month">이번 달 ${esc(p.c.name)} 누적 <b>${n0(m)}명</b></p>`:''}</div>`;
+ speak(fixed?`${who(p.c.name)}${p.sel}명으로 수정되었습니다`:`${who(p.c.name)}${p.sel}명 확인되었습니다`);
+ clearTimeout(backT);backT=setTimeout(toIdle,4500);
+ $('#kbox').onclick=()=>{if(kstate==='done'||kstate==='msg')toIdle()};
+}
+
+/* 카드 리더기 (키보드 방식): 입력칸 밖에서 들어온 문자 + Enter = 카드 */
+let buf='',bufT=0;
+document.addEventListener('keydown',e=>{
+ const t=e.target;if(t&&(t.tagName==='INPUT'||t.tagName==='SELECT'||t.tagName==='TEXTAREA'||t.isContentEditable))return;
+ if(e.key==='Enter'){const c=buf;buf='';if(c.length>=3){e.preventDefault();onCard(c)}return}
+ if(e.key.length===1&&/[0-9A-Za-z]/.test(e.key)){const n=performance.now();if(n-bufT>1500)buf='';buf+=e.key;bufT=n}
+});
+
+/* ───────── 관리 화면 ───────── */
+const TABS=[['month','월별 사용량'],['log','등록 내역'],['co','업체 · 카드'],['set','설정']];
+function renderAdmin(){
+ if(view!=='admin')return;
+ const body={month:adminMonth,log:adminLog,co:adminCo,set:adminSet}[atab]();
+ const a=$('#admin');const y=window.scrollY;
+ a.innerHTML=`<div class="tabs">${TABS.map(([k,l])=>`<button class="tab${k===atab?' on':''}" data-tab="${k}">${l}</button>`).join('')}</div>${body}`;
+ a.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{atab=b.dataset.tab;draft=null;renderAdmin();window.scrollTo(0,0)});
+ ({month:bindMonth,log:bindLog,co:bindCo,set:bindSet})[atab](a);
+ window.scrollTo(0,y);
+}
+function monthsAvail(){const s=new Set([curMonth()]);records().forEach(r=>s.add(r.ts.slice(0,7)));return [...s].sort().reverse()}
+function monthRows(m){
+ const st=monthStats(m),pv=monthStats(prevMonthOf(m),m===curMonth()?Number(today().slice(8)):0);
+ const ids=new Set([...companies.map(c=>c.id),...st.keys()]);
+ return [...ids].map(id=>{const s=st.get(id)||{n:0,qty:0};return{id,name:cname(id,s.name),n:s.n,qty:s.qty,prev:(pv.get(id)||{qty:0}).qty}}).sort((a,b)=>b.qty-a.qty||a.name.localeCompare(b.name,'ko',{numeric:true}));
+}
+function diffCell(now,prev){if(!prev)return now?'<span class="tag s">신규</span>':'—';const d=now-prev,p=Math.round(d/prev*100);return `${d>0?'▲':d<0?'▼':''} ${n0(Math.abs(d))} <span class="sub">(${p>0?'+':''}${p}%)</span>`}
+function adminMonth(){
+ const months=monthsAvail();if(!selMonth||!months.includes(selMonth))selMonth=curMonth();
+ const rows=monthRows(selMonth),tot=rows.reduce((a,r)=>a+r.qty,0),cnt=rows.reduce((a,r)=>a+r.n,0),ptot=rows.reduce((a,r)=>a+r.prev,0),used=rows.filter(r=>r.qty).length,max=Math.max(1,...rows.map(r=>r.qty));
+ const isCur=selMonth===curMonth();
+ const six=[];let m=selMonth;for(let i=0;i<6;i++){six.unshift(m);m=prevMonthOf(m)}
+ const mat=six.map(mm=>monthStats(mm));
+ return `<div class="row sp" style="margin-bottom:14px"><div class="row"><select id="mSel">${months.map(x=>`<option value="${x}"${x===selMonth?' selected':''}>${monthLabel(x)}</option>`).join('')}</select>
+  ${isCur?`<span class="tag w">진행 중 · ${Number(today().slice(8))}일 기준</span>`:''}${cfg.sampleOn?'<span class="tag s">시험 데이터 포함</span>':''}</div>
+  <div class="row"><button class="btn" id="mReport">월간 보고 보기</button><button class="btn pri" id="mCsv">CSV 저장</button></div></div>
+ <div class="kpis">
+  <div class="kpi"><span>총 식사 인원</span><b>${n0(tot)}명</b><small>${monthLabel(selMonth)}</small></div>
+  <div class="kpi"><span>등록 건수</span><b>${n0(cnt)}건</b><small>건당 평균 ${cnt?(tot/cnt).toFixed(1):0}명</small></div>
+  <div class="kpi"><span>전월 대비</span><b>${ptot?((tot-ptot)>=0?'+':'')+n0(tot-ptot)+'명':'—'}</b><small>${monthLabel(prevMonthOf(selMonth))}${isCur?` 같은 기간(1~${Number(today().slice(8))}일)`:''} ${n0(ptot)}명</small></div>
+  <div class="kpi"><span>이용 업체</span><b>${used}곳</b><small>등록 업체 ${companies.length}곳</small></div>
+ </div>
+ <div class="panel"><h3>${monthLabel(selMonth)} 업체별 사용량</h3><p class="desc">취소 건은 빼고, 1분 내 재선택·관리자 수정은 고친 인원으로 셉니다.</p>
+ <div class="tw"><table><thead><tr><th>순위</th><th>업체</th><th class="r">등록 건수</th><th class="r">인원</th><th>비중</th><th class="r">${isCur?'전월 같은 기간':'전월'}</th><th class="r">증감</th></tr></thead><tbody>
+ ${rows.map((r,i)=>`<tr><td>${r.qty?i+1:'—'}</td><td>${esc(r.name)}</td><td class="r">${n0(r.n)}</td><td class="r"><b>${n0(r.qty)}</b></td>
+  <td><div class="row" style="flex-wrap:nowrap"><div class="bartrack" style="flex:1"><div class="bar" style="width:${r.qty/max*100}%"></div></div><span class="sub" style="width:42px;text-align:right">${tot?Math.round(r.qty/tot*100):0}%</span></div></td>
+  <td class="r">${n0(r.prev)}</td><td class="r">${diffCell(r.qty,r.prev)}</td></tr>`).join('')}
+ <tr class="tot"><td></td><td>합계</td><td class="r">${n0(cnt)}</td><td class="r">${n0(tot)}</td><td></td><td class="r">${n0(ptot)}</td><td class="r">${ptot?diffCell(tot,ptot):''}</td></tr></tbody></table></div></div>
+ <div class="panel"><h3>최근 6개월 업체별 인원</h3><p class="desc">${monthLabel(six[0])} ~ ${monthLabel(six[5])}</p>
+ <div class="tw"><table><thead><tr><th>업체</th>${six.map(x=>`<th class="r">${Number(x.slice(5))}월</th>`).join('')}</tr></thead><tbody>
+ ${rows.map(r=>`<tr><td>${esc(r.name)}</td>${mat.map(s=>`<td class="r">${s.get(r.id)?n0(s.get(r.id).qty):'<span class="sub">—</span>'}</td>`).join('')}</tr>`).join('')}
+ <tr class="tot"><td>합계</td>${mat.map(s=>`<td class="r">${n0([...s.values()].reduce((a,v)=>a+v.qty,0))}</td>`).join('')}</tr></tbody></table></div></div>`;
+}
+function bindMonth(a){
+ a.querySelector('#mSel').onchange=e=>{selMonth=e.target.value;renderAdmin()};
+ a.querySelector('#mReport').onclick=()=>showMonthReport(selMonth,false);
+ a.querySelector('#mCsv').onclick=()=>{const rows=monthRows(selMonth);csv(`식사사용량_${selMonth}.csv`,[['업체','등록 건수','인원','전월 인원'],...rows.map(r=>[r.name,r.n,r.qty,r.prev]),['합계',rows.reduce((a,r)=>a+r.n,0),rows.reduce((a,r)=>a+r.qty,0),rows.reduce((a,r)=>a+r.prev,0)]])};
+}
+function maybeMonthReport(){const pm=prevMonthOf(curMonth());if(cfg.lastReport===pm||!monthStats(pm).size)return;showMonthReport(pm,true)}
+function showMonthReport(m,mark){
+ const rows=monthRows(m).filter(r=>r.qty||r.prev),tot=rows.reduce((a,r)=>a+r.qty,0),ptot=rows.reduce((a,r)=>a+r.prev,0);
+ const top=rows[0];
+ modal({cls:'wide',title:`${monthLabel(m)} 업체별 사용량 보고`,
+  body:`<p class="sub" style="margin:0 0 12px">총 <b style="color:var(--ink)">${n0(tot)}명</b>${ptot?` · 전월보다 ${tot>=ptot?n0(tot-ptot)+'명 많음':n0(ptot-tot)+'명 적음'}`:''}${top&&top.qty?` · 가장 많이 쓴 곳은 <b style="color:var(--ink)">${esc(top.name)}</b> (${n0(top.qty)}명)`:''}</p>
+  <div class="tw"><table><thead><tr><th>업체</th><th class="r">등록 건수</th><th class="r">인원</th><th class="r">전월</th><th class="r">증감</th></tr></thead><tbody>
+  ${rows.map(r=>`<tr><td>${esc(r.name)}</td><td class="r">${n0(r.n)}</td><td class="r"><b>${n0(r.qty)}</b></td><td class="r">${n0(r.prev)}</td><td class="r">${diffCell(r.qty,r.prev)}</td></tr>`).join('')}
+  <tr class="tot"><td>합계</td><td class="r">${n0(rows.reduce((a,r)=>a+r.n,0))}</td><td class="r">${n0(tot)}</td><td class="r">${n0(ptot)}</td><td></td></tr></tbody></table></div>`,
+  buttons:[{label:'자세히 보기',act:()=>{selMonth=m;atab='month';renderAdmin()}},{label:'확인',cls:'pri'}],
+  onClose:()=>{if(mark){cfg.lastReport=m;saveCfg()}}});
+}
+function adminLog(){
+ if(!logDate)logDate=today();
+ const list=records().filter(r=>r.ts.startsWith(logDate)&&(!logCo||r.cid===logCo));
+ const act=list.filter(r=>r.status!=='취소');
+ const devName=d=>d===cfg.deviceId?cfg.deviceName:d==='sample'?'시험':(remote.get(d)||{}).name||'다른 장치';
+ return `<div class="row sp" style="margin-bottom:14px"><div class="row"><input type="date" id="lDate" value="${logDate}">
+  <select id="lCo"><option value="">전체 업체</option>${companies.map(c=>`<option value="${c.id}"${c.id===logCo?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+  <div class="row"><span class="sub">유효 ${n0(act.length)}건 · ${n0(act.reduce((a,r)=>a+r.qty,0))}명</span><button class="btn pri" id="lCsv">CSV 저장</button></div></div>
+ <div class="panel" style="padding:6px 8px"><div class="tw"><table><thead><tr><th>시각</th><th>업체</th><th>구분</th><th class="r">인원</th><th>상태</th><th>장치</th><th></th></tr></thead><tbody>
+ ${list.length?list.map(r=>`<tr class="${r.status==='취소'?'x':''}"><td>${r.ts.slice(11,19)}</td><td>${esc(cname(r.cid,r.name))}</td><td>${esc(mealOf(r.ts))}</td>
+  <td class="r"><b>${r.qty}</b>${r.qty!==r.orig?` <span class="sub">(${r.orig}→${r.qty})</span>`:''}</td>
+  <td>${r.status==='취소'?'<span class="tag b">취소</span>':r.status==='수정'?`<span class="tag w" title="${esc(r.changes.map(c=>c.reason).join(', '))}">수정 · ${esc(r.changes[r.changes.length-1].reason)}</span>`:'<span class="tag">유효</span>'}${r.sample?' <span class="tag s">시험</span>':''}</td>
+  <td class="sub">${esc(devName(r.dev))}</td>
+  <td>${r.status!=='취소'?`<button class="btn sm" data-ed="${r.id}">수정</button> <button class="btn sm badc" data-cx="${r.id}">취소</button>`:''}</td></tr>`).join(''):`<tr><td colspan="7" class="sub" style="text-align:center;padding:30px">이 날짜에 등록된 식사가 없습니다.</td></tr>`}
+ </tbody></table></div></div>`;
+}
+function bindLog(a){
+ a.querySelector('#lDate').onchange=e=>{logDate=e.target.value||today();renderAdmin()};
+ a.querySelector('#lCo').onchange=e=>{logCo=e.target.value;renderAdmin()};
+ a.querySelector('#lCsv').onclick=()=>{const l=records().filter(r=>r.ts.startsWith(logDate)&&(!logCo||r.cid===logCo));csv(`식사내역_${logDate}.csv`,[['시각','업체','구분','처음 인원','인원','상태','사유'],...l.map(r=>[r.ts,cname(r.cid,r.name),mealOf(r.ts),r.orig,r.qty,r.status,r.changes.map(c=>c.reason).join(' / ')])])};
+ a.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>editRecord(b.dataset.ed,false));
+ a.querySelectorAll('[data-cx]').forEach(b=>b.onclick=()=>editRecord(b.dataset.cx,true));
+}
+function editRecord(id,cancel){
+ const r=records().find(x=>x.id===id);if(!r)return;let sel=r.qty;
+ modal({title:`${esc(cname(r.cid,r.name))} · ${r.ts.slice(5,16)} · ${r.qty}명 ${cancel?'취소':'수정'}`,
+  body:`${cancel?'<p class="sub" style="margin:0 0 10px">취소한 건은 합계에서 빠지고, 기록은 지워지지 않고 남습니다.</p>':`<div class="numgrid">${Array.from({length:MAXQ},(_,i)=>`<button data-n="${i+1}" class="${i+1===sel?'on':''}">${i+1}</button>`).join('')}</div>`}
+  <label class="sub" style="font-size:13px">사유 (필수)</label><input type="text" id="eReason" style="width:100%;margin-top:4px" maxlength="60" placeholder="${cancel?'예: 중복 태그':'예: 업체 요청으로 인원 정정'}">`,
+  onOpen:bg=>{bg.querySelectorAll('.numgrid button').forEach(b=>b.onclick=()=>{sel=+b.dataset.n;bg.querySelectorAll('.numgrid button').forEach(x=>x.classList.toggle('on',x===b))});bg.querySelector('#eReason').focus()},
+  buttons:[{label:'닫기'},{label:cancel?'취소 처리':'수정 저장',cls:'pri',act:async bg=>{
+   const reason=bg.querySelector('#eReason').value.trim();if(!reason){toast('사유를 입력하세요.','bad');return false}
+   if(!cancel&&sel===r.qty){toast('인원이 같습니다.','bad');return false}
+   await addEvent(cancel?{kind:'cancel',ref:r.id,cid:r.cid,reason,by:'관리자'}:{kind:'fix',ref:r.id,cid:r.cid,qty:sel,reason,by:'관리자'});
+   toast(cancel?'취소했습니다.':'수정했습니다.');
+  }}]});
+}
+function adminCo(){
+ draft=draft||JSON.parse(JSON.stringify(companies));
+ return `<div class="panel"><div class="row sp"><div><h3>업체와 카드 연결</h3><p class="desc" style="margin:0">카드번호 칸을 누르고 리더기에 카드를 대면 번호가 들어갑니다. 바꾼 뒤 꼭 [변경 저장]을 누르세요. 공유폴더가 연결되어 있으면 다른 PC에도 같이 바뀝니다.</p></div>
+  <div class="row"><button class="btn" id="cAdd">업체 추가</button><button class="btn pri" id="cSave">변경 저장</button></div></div>
+ <div class="tw" style="margin-top:12px"><table><thead><tr><th>#</th><th>업체명</th><th>카드번호</th><th>사용</th><th></th></tr></thead><tbody>
+ ${draft.map((c,i)=>`<tr><td class="sub">${i+1}</td><td><input type="text" data-f="name" data-i="${i}" value="${esc(c.name)}" maxlength="30"></td>
+  <td><input type="text" class="card" data-f="card" data-i="${i}" value="${esc(c.card)}" maxlength="40" autocomplete="off"></td>
+  <td><label class="sw"><input type="checkbox" data-f="active" data-i="${i}"${c.active?' checked':''}><span></span></label></td>
+  <td><button class="btn sm" data-tap="${i}">카드 찍기</button> <button class="btn sm" data-try="${i}">시험 찍기</button></td></tr>`).join('')}
+ </tbody></table></div></div>`;
+}
+function bindCo(a){
+ a.querySelectorAll('[data-f]').forEach(el=>{
+  const upd=()=>{const c=draft[+el.dataset.i];c[el.dataset.f]=el.type==='checkbox'?el.checked:el.value.trim()};
+  el.addEventListener(el.type==='checkbox'?'change':'input',upd);
+  if(el.classList.contains('card'))el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();upd();el.blur();toast(`카드번호 ${el.value} 입력됨 · [변경 저장]을 누르세요`)}});
+ });
+ a.querySelectorAll('[data-tap]').forEach(b=>b.onclick=()=>{const el=a.querySelector(`input.card[data-i="${b.dataset.tap}"]`);el.value='';el.focus();toast('리더기에 카드를 대세요')});
+ a.querySelectorAll('[data-try]').forEach(b=>b.onclick=()=>{
+  const d=draft[+b.dataset.try],c=companies.find(x=>x.id===d.id);
+  if(!c||c.card!==d.card||c.name!==d.name){toast('먼저 [변경 저장]을 누르세요.','bad');return}
+  setView('kiosk');onCard(c.card);
+ });
+ a.querySelector('#cAdd').onclick=()=>{draft.push({id:'c'+Date.now().toString(36),name:'',card:'',active:true});const d=draft;renderAdmin();draft=d};
+ a.querySelector('#cSave').onclick=()=>{
+  const names=new Set(),cards=new Set();
+  for(const c of draft){
+   if(!c.name)return toast('업체명이 빈 줄이 있습니다.','bad');
+   if(!c.card)return toast(`${c.name}의 카드번호가 비었습니다.`,'bad');
+   if(names.has(c.name))return toast(`업체명 "${c.name}"이 겹칩니다.`,'bad');
+   if(cards.has(c.card))return toast(`카드번호 ${c.card}가 두 업체에 연결되어 있습니다.`,'bad');
+   names.add(c.name);cards.add(c.card);
+  }
+  companies=JSON.parse(JSON.stringify(draft));cfg.companiesUpdated=Date.now();ls.set('companies',companies);saveCfg();_rec=null;syncNow();gsSync();toast('업체 · 카드 연결을 저장했습니다.');
+ };
+}
+/* ───────── 백업 파일 (인터넷 없이도 기록을 기기 밖에 남김) ─────────
+   · 하루 첫 등록 때 자동으로 "다운로드" 폴더에 저장 (같은 날은 한 번만, 파일 하나에 이 기기 기록 전체)
+   · 불러오기: 이 기기 기록이 비어 있을 때(탭 초기화·교체) 그대로 되살림. 사슬 검증을 통과한 파일만       */
+const IS_APP=!/식사딸깍\.html$/.test(decodeURIComponent(location.pathname));   // GitHub 앱(index.html)인지
+function backupNow(silent){
+ const d=today().replace(/-/g,'');
+ const data={app:'식사딸깍',kind:'backup',ver:1,saved:nowStr(),device:cfg.deviceId,name:cfg.deviceName,n:cfg.n,lastH:cfg.lastH,companiesUpdated:cfg.companiesUpdated,companies,events:own};
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+ a.download=`식사딸깍_백업_${cfg.deviceName.replace(/[\\/:*?"<>|\s]+/g,'_')}_${d}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+ cfg.lastBackup=today();saveCfg();if(!silent)toast(`백업 파일을 다운로드 폴더에 저장했습니다 (${n0(own.length)}건).`);
+}
+function autoBackup(){if(cfg.backupOn!==false&&own.length&&cfg.lastBackup!==today())try{backupNow(true)}catch(e){}}
+async function restoreBackup(file){
+ let d;try{d=JSON.parse(await file.text())}catch(e){return toast('백업 파일을 읽지 못했습니다.','bad')}
+ if(!d||d.app!=='식사딸깍'||d.kind!=='backup'||!Array.isArray(d.events))return toast('식사딸깍 백업 파일이 아닙니다.','bad');
+ if(!await verifyChain(d.events)||d.events.length!==d.n)return toast('백업 파일이 바뀐 흔적이 있어 불러오지 않았습니다.','bad');
+ const same=d.device===cfg.deviceId;
+ if(own.length&&!(same&&d.n>cfg.n&&own.every((e,i)=>d.events.find(x=>x.n===e.n)?.h===e.h)))
+  return toast(same?'이 기기 기록이 백업보다 같거나 많습니다. 불러올 필요가 없습니다.':'이 기기에 이미 기록이 있어 다른 기기 백업을 덮어쓰지 않습니다.','bad');
+ if(!confirm(`"${d.name}" 기록 ${n0(d.n)}건 (${d.saved} 저장)을 이 기기로 되살릴까요?`))return;
+ own=d.events;ls.set('events',own);
+ Object.assign(cfg,{deviceId:d.device,deviceName:d.name,n:d.n,lastH:d.lastH,gsAck:0});
+ if(d.companiesUpdated>cfg.companiesUpdated&&Array.isArray(d.companies)){companies=d.companies;cfg.companiesUpdated=d.companiesUpdated;ls.set('companies',companies)}
+ saveCfg();$('#devChip').textContent=cfg.deviceName;_rec=null;ownWritten=-1;gsReset();await verifyAll();dirty();renderAdmin();gsSync();syncNow();
+ toast(`기록 ${n0(d.n)}건을 되살렸습니다.`);
+}
+function sw(k,label,desc){return `<div class="set"><div class="t"><b>${label}</b><span>${desc}</span></div><label class="sw"><input type="checkbox" data-k="${k}"${cfg[k]?' checked':''}><span></span></label></div>`}
+function adminSet(){
+ const st={off:'아직 지정하지 않았습니다.',perm:'다시 연결이 필요합니다. 아래 [다시 연결]을 누르세요.',err:'폴더에 닿지 않습니다. 기록은 이 PC에 저장되고, 연결되면 자동으로 보냅니다. ('+esc(syncErr)+')',ok:'연결됨'+(lastSync?' · 마지막 동기화 '+fmt(lastSync).slice(11,19):'')}[syncState];
+ return `<div class="panel"><h3>음성 안내</h3>
+  ${sw('voice','음성 켜기','카드 확인, 인원 확인을 소리로 읽어 줍니다.')}
+  ${sw('sayName','업체명 말하기','켜면 "테스트1, 5명 확인되었습니다" / 끄면 "5명 확인되었습니다"')}
+  <div class="set"><div class="t"><b>음성 시험</b><span>${koVoice?'한국어 음성: '+esc(koVoice.name):(/Android/i.test(navigator.userAgent)?'한국어 음성을 찾지 못했습니다. 안드로이드 설정 → 일반 → 텍스트 음성 변환(TTS)에서 한국어를 설치하세요.':'한국어 음성을 찾지 못했습니다. Windows 설정 → 시간 및 언어 → 음성에서 한국어를 추가하세요.')}</span></div><button class="btn" id="sTest">들어 보기</button></div></div>
+ <div class="panel"><h3>등록 화면</h3>
+  ${sw('showMonth','완료 화면에 이번 달 누적 표시','등록이 끝나면 "이번 달 테스트1 누적 135명"을 보여 줍니다.')}
+  ${sw('saverOn','대기 화면에 소개 영상','입력이 없으면 소개 영상을 띄웁니다. 화면을 누르면 카드 화면으로, 카드를 찍으면 바로 인원 선택으로 넘어갑니다.')}
+  <div class="set"><div class="t"><b>대기 화면 시작</b><span>마지막으로 누르거나 찍은 뒤 이만큼 지나면 영상이 나옵니다.</span></div>
+   <div class="row"><select id="sSaverSec">${[15,30,60,120,300].map(s=>`<option value="${s}"${cfg.saverSec===s?' selected':''}>${s<60?s+'초':s/60+'분'}</option>`).join('')}</select><button class="btn" id="sSaverNow">지금 보기</button></div></div>
+  <div class="set"><div class="t"><b>식사 시간대</b><span>시간대 밖의 등록은 "정규시간 외"로 표시됩니다.</span></div>
+   <div class="row">${Object.entries(cfg.times).map(([k,[s,e]])=>`<span class="row" style="gap:4px;flex-wrap:nowrap"><span class="sub">${k}</span><input type="time" data-t="${k}" data-x="0" value="${s}"><span class="sub">~</span><input type="time" data-t="${k}" data-x="1" value="${e}"></span>`).join('')}</div></div></div>
+ <div class="panel"><h3>이 장치</h3>
+  <div class="set"><div class="t"><b>장치 이름</b><span>등록 내역의 "장치" 칸에 보입니다. 예: 식당 탭, 총무팀 PC</span></div><input type="text" id="sDev" value="${esc(cfg.deviceName)}" maxlength="20"></div>
+  <div class="set"><div class="t"><b>시작 화면</b><span>식당 탭은 "등록 화면", 사무실 PC는 "관리 화면"을 권합니다.</span></div><select id="sStart"><option value="kiosk"${cfg.startView==='kiosk'?' selected':''}>등록 화면</option><option value="admin"${cfg.startView==='admin'?' selected':''}>관리 화면 (PIN)</option></select></div></div>
+ <div class="panel"><h3>구글 시트 (인터넷 · 안드로이드 탭)</h3><p class="desc">식당 탭과 사무실 PC가 같은 주소를 넣으면 기록이 구글 시트 한 곳에 모입니다. 인터넷이 끊겨도 등록은 그대로 되고, 연결되면 빠진 것 없이 순서대로 보냅니다. 설정 방법은 먼저읽기.txt의 "구글 시트"를 보세요.</p>
+  <div class="set"><div class="t"><b>웹 앱 주소</b><span>Apps Script [배포]에서 받은 주소 (…/exec 로 끝남)</span></div><input type="text" id="gUrl" value="${esc(cfg.gsUrl||'')}" placeholder="https://script.google.com/macros/s/…/exec" style="min-width:280px"></div>
+  <div class="set"><div class="t"><b>연결 암호</b><span>Apps Script 맨 위 KEY와 똑같이 넣습니다.</span></div><input type="text" id="gKey" value="${esc(cfg.gsKey||'')}" maxlength="64" autocomplete="off"></div>
+  <div class="set"><div class="t"><b>상태</b><span>${gsOn()?({ok:'연결됨'+(gsLast?' · 마지막 '+fmt(gsLast).slice(11,19):''),err:'연결 대기 ('+esc(gsErr)+') · 기록은 이 기기에 저장 중',off:'연결 시험 중…'}[gsState])+' · 미전송 '+n0(gsUnsent())+'건 · 시트에 보낸 이 기기 기록 '+n0(cfg.gsAck||0)+'건 / 전체 '+n0(cfg.n)+'건':'아직 연결하지 않았습니다.'}</span></div><div class="row"><button class="btn pri" id="gSave">저장 · 연결 시험</button>${gsOn()?'<button class="btn" id="gNow">지금 보내기</button><button class="btn" id="gOff">연결 끊기</button>':''}</div></div>
+  <div class="set"><div class="t"><b>시트에서 받은 다른 장치</b><span>${gsRemote.size?[...gsRemote.values()].map(v=>esc(v.name)+' '+n0(v.events.length)+'건').join(' · '):'아직 없습니다.'}</span></div></div></div>
+ <div class="panel"><h3>공유폴더 (윈도우 PC)</h3><p class="desc">${window.showDirectoryPicker?'모든 PC가 같은 공유폴더를 지정하면 기록이 서로 합쳐집니다. 각 PC는 자기 파일만 쓰기 때문에 서로 덮어쓰지 않습니다. 폴더 접근 권한은 Windows 공유 설정에서 필요한 사람만 주세요.':'이 기기(안드로이드 등)에서는 공유폴더를 쓸 수 없습니다. 위 구글 시트를 쓰세요.'}</p>
+  <div class="set"><div class="t"><b>상태</b><span>${st}</span></div><div class="row"><button class="btn" id="sPick">${dirH?'다른 폴더 지정':'폴더 지정'}</button>${syncState==='perm'?'<button class="btn pri" id="sRe">다시 연결</button>':''}${dirH?'<button class="btn" id="sNow">지금 동기화</button>':''}</div></div>
+  <div class="set"><div class="t"><b>연결된 다른 장치</b><span>${remote.size?[...remote.values()].map(v=>esc(v.name)+' '+n0(v.events.length)+'건').join(' · '):'아직 없습니다.'}</span></div></div></div>
+ <div class="panel"><h3>보안</h3>
+  <div class="set"><div class="t"><b>관리자 PIN</b><span>이 PC의 관리 화면 PIN입니다. 5번 틀리면 1분 동안 잠깁니다.</span></div><button class="btn" id="sPin">PIN 변경</button></div>
+  <div class="set"><div class="t"><b>기록 검증</b><span>${problems.length?problems.map(esc).join(' / '):'모든 기록이 정상입니다. 기록은 장치별로 사슬처럼 묶여 있어 중간을 고치거나 지우면 표시됩니다.'}</span></div><button class="btn" id="sVerify">다시 검증</button></div></div>
+ <div class="panel"><h3>백업 파일 (인터넷 없이도 보관)</h3><p class="desc">이 기기 기록 전체를 파일 하나로 "다운로드" 폴더에 저장합니다. 탭을 초기화하거나 바꿨을 때 [불러오기]로 되살립니다. USB로 옮겨 보관해도 됩니다.</p>
+  ${sw('backupOn','하루 한 번 자동 백업','그날 첫 등록 때 자동으로 저장합니다.')}
+  <div class="set"><div class="t"><b>마지막 백업</b><span>${cfg.lastBackup?esc(cfg.lastBackup):'아직 없습니다.'} · 이 기기 기록 ${n0(own.length)}건</span></div><div class="row"><button class="btn" id="bNow">지금 백업</button><label class="btn">불러오기<input type="file" id="bLoad" accept=".json,application/json" hidden></label></div></div></div>
+ <div class="panel"><h3>시험 데이터</h3>
+  ${sw('sampleOn','시험 데이터 보이기','테스트1~10의 최근 3개월 가상 기록입니다. 이 PC에서만 보이고 공유폴더로 나가지 않습니다.')}
+  <div class="set"><div class="t"><b>시험 데이터 ${n0(sample.filter(e=>e.kind==='reg').length)}건</b><span>실제 운영을 시작할 때는 위 스위치를 끄세요.</span></div><button class="btn" id="sRegen">다시 만들기</button></div></div>`;
+}
+function bindSet(a){
+ a.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{cfg[el.dataset.k]=el.checked;saveCfg();if(el.dataset.k==='sampleOn'){_rec=null;renderAdmin()}});
+ a.querySelector('#sTest').onclick=()=>{const was=cfg.voice;cfg.voice=true;speak(who('테스트1')+'5명 확인되었습니다');cfg.voice=was};
+ a.querySelectorAll('[data-t]').forEach(el=>el.onchange=()=>{const t=JSON.parse(JSON.stringify(cfg.times));t[el.dataset.t][+el.dataset.x]=el.value;if(!el.value)return toast('시각을 입력하세요.','bad');cfg.times=t;saveCfg();toast('식사 시간대를 저장했습니다.')});
+ a.querySelector('#sDev').onchange=e=>{cfg.deviceName=e.target.value.trim()||'이름 없는 장치';saveCfg();$('#devChip').textContent=cfg.deviceName;ownWritten=-1;syncNow()};
+ a.querySelector('#sStart').onchange=e=>{cfg.startView=e.target.value;saveCfg()};
+ a.querySelector('#sSaverSec').onchange=e=>{cfg.saverSec=+e.target.value;saveCfg()};
+ a.querySelector('#sSaverNow').onclick=()=>{setView('kiosk');showSaver()};
+ a.querySelector('#sPick').onclick=pickFolder;
+ a.querySelector('#bNow').onclick=()=>{if(!own.length)return toast('아직 이 기기 기록이 없습니다.');backupNow();renderAdmin()};
+ a.querySelector('#bLoad').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)restoreBackup(f)};
+ a.querySelector('#gSave').onclick=async()=>{
+  const u=a.querySelector('#gUrl').value.trim(),k=a.querySelector('#gKey').value.trim();
+  if(!GS_URL.test(u))return toast('주소가 맞지 않습니다. https://script.google.com/macros/s/…/exec 형태여야 합니다.','bad');
+  if(k.length<6)return toast('연결 암호는 6자 이상으로 정하세요.','bad');
+  if(u!==cfg.gsUrl){cfg.gsAck=0;cfg.gsCoUp=0;gsReset()}   // 새 시트: 처음부터 다시 받고, 시트가 알려 주는 대로 보냄
+  cfg.gsUrl=u;cfg.gsKey=k;saveCfg();gsState='off';renderAdmin();
+  await gsSync();
+  toast(gsState==='ok'?'구글 시트에 연결했습니다.':'연결하지 못했습니다: '+gsErr,gsState==='ok'?'':'bad');
+ };
+ const gn=a.querySelector('#gNow');if(gn)gn.onclick=()=>gsSync();
+ const go=a.querySelector('#gOff');if(go)go.onclick=()=>{if(gsUnsent()&&!confirm(`아직 시트로 보내지 않은 기록이 ${gsUnsent()}건 있습니다. 그래도 끊을까요? (기록은 이 기기에 남습니다)`))return;cfg.gsUrl='';saveCfg();gsReset();setGs('off');renderAdmin();dirty()};
+ const re=a.querySelector('#sRe');if(re)re.onclick=reconnect;
+ const nw=a.querySelector('#sNow');if(nw)nw.onclick=()=>syncNow();
+ a.querySelector('#sPin').onclick=async()=>{const x=await pinPad('PIN 변경','새 PIN 6자리');if(!x)return;const y=await pinPad('PIN 변경','한 번 더 입력하세요');if(!y)return;if(x!==y)return toast('두 PIN이 다릅니다.','bad');const salt=rid();cfg.pin={salt,h:await pbk(x,salt)};saveCfg();toast('PIN을 바꿨습니다.')};
+ a.querySelector('#sVerify').onclick=async()=>{await verifyAll();renderAdmin();toast(problems.length?'검증 경고가 있습니다.':'모든 기록이 정상입니다.',problems.length?'bad':'')};
+ a.querySelector('#sRegen').onclick=()=>{sample=genSample();ls.set('sample',sample);_rec=null;renderAdmin();toast('시험 데이터를 다시 만들었습니다.')};
+}
+function csv(name,rows){
+ const s='﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/csv'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+
+/* ───────── 시작 ───────── */
+$('#devChip').textContent=cfg.deviceName;
+renderKiosk();
+verifyAll();
+initFolder();
+if(gsOn()){renderSyncChip();gsSync()}
+/* 오프라인 앱: 한 번 열면 인터넷 없이도 켜짐. 새 버전은 받아 두었다가 대기 화면일 때 바꿈 */
+if(cfg.backupOn===undefined){cfg.backupOn=IS_APP;saveCfg()}
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+let appUpdate=false;
+if('serviceWorker' in navigator&&IS_APP&&location.protocol!=='file:'){
+ navigator.serviceWorker.register('sw.js').catch(()=>{});
+ let had=!!navigator.serviceWorker.controller;
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had)appUpdate=true;had=true});
+ setInterval(()=>{if(appUpdate&&view==='kiosk'&&kstate==='idle'&&!modalClose&&Date.now()-lastAct>20000)location.reload()},5000);
+}
+setInterval(()=>{if(view==='kiosk'&&kstate==='idle')renderKiosk()},60000);
+if(cfg.startView==='admin')setTimeout(openAdmin,300);
+</script>
+</body>
+</html>

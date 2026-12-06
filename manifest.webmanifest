@@ -1,0 +1,16 @@
+{
+  "name": "식사딸깍",
+  "short_name": "식사딸깍",
+  "description": "카드 한 번, 인원 한 번 · RFID 식사 인원 등록",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#f5f6f4",
+  "theme_color": "#406d62",
+  "lang": "ko",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
