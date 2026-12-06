@@ -10,9 +10,10 @@
    - 넣기 전에 풀어 보고 원래 값과 같을 때만 압축본을 저장 (다르면 원래 값 그대로)
    - 읽을 때 풀지 못하면 원래 값을 그대로 돌려주고 오류 기록 (값을 지우거나 바꾸지 않음)
    - 저장 공간 계산은 Storage.prototype.__raw (압축된 실제 크기)로 */
+/* 2026-12 식사딸깍: 기록을 IndexedDB로 옮기면서 압축 '쓰기'는 없앰 (브라우저 저장 함수 바꿔치기 제거).
+   예전에 압축돼 저장된 값을 읽기 위한 풀기(__lzDec)만 남김 → ls.get과 이사(마이그레이션)에서만 씀 */
 (function () {
-  if (typeof Storage === "undefined" || Storage.prototype.__lz) return;
-  const P = Storage.prototype, rawGet = P.getItem, rawSet = P.setItem, MK = "\u0002LZ1:", MIN = 20000;
+  const MK = "\u0002LZ1:";
   const te = new TextEncoder(), td = new TextDecoder();
   function enc(str) {
     const b = te.encode(str), n = b.length, codes = [];
@@ -63,32 +64,8 @@
     }
     return td.decode(out.subarray(0, total));
   }
-  const cache = new Map(); // key → {raw, val}  (큰 값을 읽을 때마다 다시 풀지 않게)
-  P.getItem = function (k) {
-    const v = rawGet.call(this, k);
-    if (v == null || v.charCodeAt(0) !== 2 || !v.startsWith(MK)) return v;
-    const ck = this === window.localStorage ? cache.get(k) : null;
-    if (ck && ck.raw === v) return ck.val;
-    try { const val = dec(v); if (this === window.localStorage) cache.set(k, { raw: v, val }); return val; }
-    catch (e) { try { (self.__lg || parent.__lg)(e, "lsLZ:" + k); } catch (_) {} return v; }
-  };
-  P.setItem = function (k, v) {
-    v = String(v);
-    if (this === window.localStorage) cache.delete(k);
-    if (v.length >= MIN && this === window.localStorage) {
-      try { const c = enc(v); if (c.length < v.length * 0.9 && dec(c) === v) { rawSet.call(this, k, c); cache.set(k, { raw: c, val: v }); return; } } catch (e) { try { (self.__lg || parent.__lg)(e, "lsLZset:" + k); } catch (_) {} }
-    }
-    return rawSet.call(this, k, v);
-  };
-  const rawRemove = P.removeItem, rawClear = P.clear;
-  P.removeItem = function (k) { if (this === window.localStorage) cache.delete(k); return rawRemove.call(this, k); };
-  P.clear = function () { if (this === window.localStorage) cache.clear(); return rawClear.call(this); };
-  P.__raw = rawGet; P.__lz = 1;
-  window.__lsLZ = { enc, dec, MIN };
-  // 안에 넣는 프로그램(srcdoc)도 같은 압축 코드를 맨 앞에 (깍비서 · 2026-11-26)
-  window.lzWrap = function (h) { const el = document.getElementById("lsLZsrc"), s = el ? "<script>" + el.textContent + "<\/script>" : ""; h = String(h); return /<head[^>]*>/i.test(h) ? h.replace(/<head[^>]*>/i, (m) => m + s) : s + h; };
-  // 이미 들어 있는 큰 값도 한 번 압축해 둠 (처음 한 번 · 각 값은 풀어 보고 같을 때만)
-  setTimeout(function () { try { const L = window.localStorage, ks = []; for (let i = 0; i < L.length; i++) ks.push(L.key(i)); for (const k of ks) { const v = rawGet.call(L, k); if (v && v.length >= MIN && !v.startsWith(MK)) P.setItem.call(L, k, v); } } catch (e) {} }, 1500);
+  window.__lzDec = function (v) { return typeof v === "string" && v.startsWith(MK) ? dec(v) : v; };
+  window.__lzMK = MK;
 })();
 </script><!--/LSLZ-->
 
@@ -141,13 +118,19 @@ header{height:64px;display:flex;align-items:center;gap:12px;padding:0 20px;backg
 .kiosk.hasbanner{height:calc(100vh - 64px - 42px)}
 .kcard{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden;position:relative;user-select:none;-webkit-user-select:none}
 .center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
-.center h1{font-size:46px;margin:0;line-height:1.2}
-.center .lead{font-size:24px;margin:0;color:var(--sub)}
-.tapring{width:170px;height:170px;border-radius:50%;background:var(--soft);display:grid;place-items:center;position:relative;color:var(--accent);margin-bottom:8px}
+.center h1{font-size:52px;margin:0;line-height:1.2}
+.center .lead{font-size:27px;margin:0;color:var(--sub)}
+.tapring{width:min(320px,42vh);height:min(320px,42vh);border-radius:50%;background:var(--soft);display:grid;place-items:center;position:relative;color:var(--accent);margin-bottom:8px}
 .tapring::after{content:"";position:absolute;inset:-16px;border-radius:50%;border:2px solid var(--accent);opacity:0;animation:ring 2.4s ease-out infinite}
 @keyframes ring{0%{transform:scale(.82);opacity:.55}100%{transform:scale(1.18);opacity:0}}
 @media (prefers-reduced-motion:reduce){.tapring::after{animation:none}}
-.kfoot{display:flex;gap:14px;justify-content:center;align-items:center;padding:14px;border-top:1px solid var(--line);color:var(--sub);font-size:16px}
+.kfoot{display:flex;gap:14px;justify-content:center;align-items:center;padding:14px;border-top:1px solid var(--line);color:var(--sub);font-size:18px}
+/* 전체 화면 + 등록 화면: 위 막대·아래 줄·테두리를 숨기고 카드 마크와 문구만 (나가기: 뒤로 가기) */
+body.fsk header,body.fsk .kfoot{display:none}
+body.fsk,body.kv{height:100vh;display:flex;flex-direction:column;overflow:hidden}
+body.kv .kiosk,body.kv .kiosk.hasbanner{flex:1;min-height:0;height:auto}   /* 등록 화면: 경고 띠가 몇 줄이어도 [확인]이 화면 안에 */
+body.fsk .kiosk,body.fsk .kiosk.hasbanner{flex:1;min-height:0;height:auto;padding:0}   /* 경고 띠가 떠도 [확인]이 화면 안에 */
+body.fsk .kcard{border:0;border-radius:0;box-shadow:none}
 .pick{flex:1;display:flex;flex-direction:column;padding:26px 30px 22px;gap:16px;min-height:0}
 .phead{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
 .phead h2{font-size:38px;margin:2px 0 0;line-height:1.2}
@@ -155,19 +138,25 @@ header{height:64px;display:flex;align-items:center;gap:12px;padding:0 20px;backg
 .pagerwrap{flex:1;display:flex;align-items:stretch;gap:10px;min-height:150px}
 .pager{flex:1;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
 .pager::-webkit-scrollbar{display:none}
-.page{flex:0 0 100%;scroll-snap-align:start;display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:4px}
-.num{border:2px solid var(--line);background:var(--bg);border-radius:22px;font-size:68px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;font-variant-numeric:tabular-nums;line-height:1;gap:8px;transition:transform .08s}
+.page{flex:0 0 100%;scroll-snap-align:start;display:grid;grid-template-columns:repeat(3,1fr);gap:18px;padding:4px}
+.num{border:2px solid var(--line);background:var(--bg);border-radius:26px;font-size:120px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;font-variant-numeric:tabular-nums;line-height:1;gap:8px;transition:transform .08s}
 .num:active{transform:scale(.97)}
-.num small{font-size:19px;font-weight:400;color:var(--sub)}
+.num small{font-size:28px;font-weight:400;color:var(--sub)}
+.nv{font:inherit}
+/* 글자 위아래 정가운데: .mid 글자는 이 기기 글꼴로 실제 모양을 재서 가운데로 옮김 (아래 mid 함수) */
+.mid{display:inline-block;font-style:normal}
 .num.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .num.on small{color:#fff}
 .num .was{position:absolute;top:10px;right:12px;font-size:13px;font-style:normal;font-weight:400;padding:2px 8px;border-radius:999px;background:var(--warnsoft);color:var(--warn)}
 .arrow{width:54px;border:1px solid var(--line);background:var(--panel);border-radius:16px;font-size:30px;color:var(--sub)}
 .arrow:disabled{opacity:.25}
-.dots{display:flex;justify-content:center;gap:10px}
+.dots{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
 .dot{padding:9px 20px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-size:16px;white-space:nowrap}
 .dot.on{background:var(--soft);color:var(--accent);border-color:var(--accent);font-weight:700}
 .pickbar{display:flex;align-items:center;gap:14px}
+/* 10초 안내: 어르신도 읽기 쉽게 크고 진하게 (남은 초 함께) */
+.pwarn{display:flex;align-items:center;justify-content:center;gap:14px;margin:0 0 12px;padding:12px 16px;border-radius:14px;background:#fff4e0;border:3px solid var(--warn);color:#5a3500;font-size:30px;font-weight:800;line-height:1.3;text-align:center}
+.pwarn b{color:#b00020}.pwarn .left{flex:none;min-width:58px;padding:2px 10px;border-radius:10px;background:var(--warn);color:#fff;font-size:36px;font-variant-numeric:tabular-nums}
 .pickbar .sel{font-size:26px;margin-right:auto;white-space:nowrap}
 .pickbar .sel b{color:var(--accent);font-size:34px}
 .big{font-size:24px;padding:18px 44px;border-radius:16px}
@@ -178,7 +167,7 @@ header{height:64px;display:flex;align-items:center;gap:12px;padding:0 20px;backg
 @keyframes pop{0%{transform:scale(.6);opacity:0}100%{transform:scale(1);opacity:1}}
 .month{font-size:22px;margin:6px 0 0;padding:10px 22px;border-radius:999px;background:var(--soft);color:var(--accent)}
 /* 카드 인식 모션: 카드가 리더기 쪽으로 다가가고 전파가 깜빡임 */
-.tapring svg{animation:cardin 2.2s ease-in-out infinite}
+.tapring svg{animation:none;width:56%;height:56%}
 @keyframes cardin{0%{transform:translateX(-22px);opacity:.55}35%{transform:translateX(0);opacity:1}100%{transform:translateX(0);opacity:1}}
 .tapring.wake{animation:wake .5s cubic-bezier(.3,1.6,.5,1)}
 @keyframes wake{0%{transform:scale(.6);opacity:0}100%{transform:scale(1);opacity:1}}
@@ -199,7 +188,7 @@ header{height:64px;display:flex;align-items:center;gap:12px;padding:0 20px;backg
 .panel .desc{color:var(--sub);font-size:13px;margin:0 0 12px}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .row.sp{justify-content:space-between}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow)}
 .kpi span{color:var(--sub);font-size:13px;white-space:nowrap}
 .kpi b{display:block;font-size:28px;font-variant-numeric:tabular-nums;line-height:1.3}
@@ -259,9 +248,10 @@ input.card{font-family:Consolas,"D2Coding",monospace;width:150px}
  .kpis{grid-template-columns:repeat(2,1fr)}
  .admin{padding:16px}
  .kiosk{padding:12px}
- .num{font-size:40px;border-radius:14px}.num small{font-size:14px}
- .page{gap:8px}.arrow{display:none}
- .center h1{font-size:30px}.phead h2{font-size:26px}
+ .num{font-size:64px;border-radius:16px}.num small{font-size:18px}
+ .pwarn{font-size:20px;padding:8px 10px}.pwarn .left{font-size:26px;min-width:40px}
+ .page{gap:10px}.arrow{display:none}.dot{padding:8px 12px;font-size:14px}
+ .center h1{font-size:34px}.phead h2{font-size:26px}
  .big{font-size:18px;padding:14px 22px}
  .pickbar .sel{font-size:18px}
 }
@@ -314,12 +304,19 @@ function sha256js(str){ // crypto.subtle을 못 쓸 때의 대체 SHA-256
 }
 async function sha(s){return HAS_SUBTLE?hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))):sha256js(s)}
 const P='sikdak.';
-const ls={get(k,d){try{const v=localStorage.getItem(P+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
- set(k,v){try{localStorage.setItem(P+k,JSON.stringify(v));return true}catch(e){toast('이 PC 저장 공간에 저장하지 못했습니다. 관리자에게 알려 주세요.','bad');return false}}};
+const ls={get(k,d){try{const v=localStorage.getItem(P+k);return v==null?d:JSON.parse(__lzDec(v))}catch(e){return d}},   // 예전 압축 값도 풀어서 읽음
+ set(k,v){if(RO)return false;try{localStorage.setItem(P+k,JSON.stringify(v));return true}catch(e){toast(LS_OK?'이 기기 저장 공간에 저장하지 못했습니다. 관리자에게 알려 주세요.':'이 창에서는 저장이 막혀 있습니다. 시크릿 창·다른 앱 안이 아닌 일반 크롬에서 여세요.','bad');return false}}};
+/* 창 하나만 기록: 같은 기기에서 앱을 두 창(크롬 탭 + 설치 앱 등)으로 열면 기록을 서로 덮어씀 → 나중 창은 멈추고 안내 */
+let RO=false;
+function dupWin(){if(RO)return;RO=true;const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;z-index:9999;background:#f5f6f4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;font-size:24px;color:#303a3a';
+ d.innerHTML='<b style="font-size:32px">식사딸깍이 다른 창에서 이미 열려 있습니다</b><span>기록이 섞이지 않도록 이 창은 멈췄습니다. 이 창을 닫아주세요.</span>';document.body.appendChild(d)}
+try{if(navigator.locks)navigator.locks.request('sikdak-writer',{ifAvailable:true},lk=>{if(!lk){dupWin();navigator.locks.request('sikdak-writer',()=>location.reload());return}return new Promise(()=>{})})}catch(e){}
+addEventListener('storage',e=>{if(e.key===P+'events'&&e.newValue!=null)dupWin()});   // 업데이트 전 예전 버전 창이 아직 열려 있어 브라우저 저장소에 기록을 쓰면 이 창을 멈춤 (예전 기록 지우기는 제외)
+const LS_OK=(()=>{try{localStorage.setItem('__t','1');localStorage.removeItem('__t');return true}catch(e){return false}})();
 let toastT;
 function toast(msg,kind){let t=$('#toast');if(!t){t=document.createElement('div');t.id='toast';document.body.appendChild(t)}t.className='toast '+(kind||'');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3200)}
 const ICON={
- card:'<svg width="78" height="78" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2.5" y="6" width="13" height="9" rx="1.6"/><path d="M5 12h4"/><path d="M18 8.5a5 5 0 0 1 0 7M20.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
+ card:'<svg width="78" height="78" viewBox="0.7 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2.5" y="7.5" width="13" height="9" rx="1.6"/><path d="M5 13.5h4"/><path d="M18 8.5a5 5 0 0 1 0 7M20.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
  check:'<svg width="76" height="76" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
  x:'<svg width="70" height="70" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
  bang:'<svg width="70" height="70" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v9M12 18.5v.5"/></svg>'
@@ -327,17 +324,22 @@ const ICON={
 
 /* ───────── 설정 · 데이터 ───────── */
 const DEFAULT_TIMES={아침:['07:00','09:00'],점심:['11:30','13:30'],저녁:['17:30','19:30']};
-const MAXQ=15;
-let cfg=Object.assign({deviceId:rid(),deviceName:'식당 탭',voice:true,sayName:true,showMonth:true,sampleOn:true,startView:'kiosk',saverOn:true,saverSec:30,
- times:DEFAULT_TIMES,pin:null,pinFail:0,pinLock:0,lastReport:'',companiesUpdated:0,n:0,lastH:''},ls.get('cfg',{}));
-const saveCfg=()=>ls.set('cfg',cfg);
+const PICK_SEC=10;   // 인원 화면 대기: 이 시간 지나면 자동 등록 (누르거나 넘기면 다시 10초)
+const MAXQ=15,PER=3,NPG=Math.ceil(MAXQ/PER);   // 인원 화면: 한 장에 3명씩 크게 · 5장(1–3 … 13–15)
+let cfg=Object.assign({deviceId:rid(),deviceName:'식당 탭',voice:true,sayName:true,showMonth:true,sampleOn:false,startView:'kiosk',saverOn:true,saverSec:30,
+ times:DEFAULT_TIMES,closeOn:true,closeAt:'20:00',lastClose:'',pin:null,pinFail:0,pinLock:0,lastReport:'',companiesUpdated:0,n:0,lastH:''},ls.get('cfg',{}));
+if(!cfg.mig2){cfg.sampleOn=false;cfg.mig2=1}   // 예전 기기에 켜져 있던 시험 데이터를 한 번 끔 (청구·누적에 섞이지 않게)
+// 기록 번호(n)·마지막 해시는 기기 저장소(IndexedDB)의 마지막 기록에서 계산 → 브라우저 저장소에는 표식 -1만 (예전 창이 이어 쓰지 못하게)
+const saveCfg=()=>ls.set('cfg',IDB_OK?Object.assign({},cfg,{n:-1,lastH:''}):cfg);
 saveCfg();
 let companies=ls.get('companies',null)||Array.from({length:10},(_,i)=>({id:'c'+(i+1),name:'테스트'+(i+1),card:String(1001+i).padStart(10,'0'),active:true}));
 ls.set('companies',companies);
-let own=ls.get('events',[]);          // 이 장치가 만든 실제 기록 (공유폴더로 나감)
+let own=[];                           // 이 장치가 만든 실제 기록 (시작할 때 기기 저장소 IndexedDB에서 읽음 · 공유폴더·시트로 나감)
+let booted=false;                     // 기기 저장소를 다 읽기 전에는 찍기·동기화 안 함
 let sample=ls.get('sample',null);     // 시험 데이터 (이 PC에만, 공유폴더로 나가지 않음)
 let remote=new Map();                 // 다른 장치 기록 dev → {name,events}
 let problems=[];                      // 검증 문제
+var bootProblems=[];                  // 시작할 때 생긴 문제(기록 옮기기 등): 검증을 다시 해도 남김
 
 /* 시험 데이터: 테스트1~10, 최근 3개월, 월 1,200명 이상 */
 function mulberry32(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -397,7 +399,9 @@ function buildRecords(){
 const records=()=>_rec||(_rec=buildRecords());
 function dirty(){_rec=null;if(view==='kiosk'&&kstate==='idle')renderKiosk();if(view==='admin'&&(atab==='month'||atab==='log'))renderAdmin()}
 const cname=(cid,fallback)=>(companies.find(c=>c.id===cid)||{}).name||fallback||cid;
-function monthStats(m,upToDay){const map=new Map();for(const r of records()){if(r.status==='취소'||!r.ts.startsWith(m)||(upToDay&&Number(r.ts.slice(8,10))>upToDay))continue;const s=map.get(r.cid)||{n:0,qty:0,name:r.name};s.n++;s.qty+=r.qty;map.set(r.cid,s)}return map}
+/* 시트 연결 중이고 시트가 닫힌 달 합계를 준 달이면 그 값 (다른 기기 기록·수정·취소까지 모두 반영된 시트 기준) */
+const sheetMonth=m=>gsOn()&&gsMon.m[m]?gsMon.m[m]:null;
+function monthStats(m,upToDay,real){const map=new Map();const sm=!upToDay&&sheetMonth(m);if(sm){for(const r of sm){const s=map.get(r.cid)||{n:0,qty:0,name:r.name};s.n+=r.n;s.qty+=r.qty;map.set(r.cid,s)}return map}for(const r of records()){if(r.status==='취소'||real&&r.sample||!r.ts.startsWith(m)||(upToDay&&Number(r.ts.slice(8,10))>upToDay))continue;const s=map.get(r.cid)||{n:0,qty:0,name:r.name};s.n++;s.qty+=r.qty;map.set(r.cid,s)}return map}
 function dayStats(d){let n=0,qty=0;for(const r of records())if(r.status!=='취소'&&r.ts.startsWith(d)){n++;qty+=r.qty}return{n,qty}}
 const toMin=v=>{const[h,m]=v.split(':').map(Number);return h*60+m};
 function mealOf(ts){const t=toMin(ts.slice(11,16));for(const[k,[a,b]]of Object.entries(cfg.times)){const s=toMin(a),e=toMin(b);if(s<e?t>=s&&t<e:t>=s||t<e)return k}return '정규시간 외'}
@@ -407,10 +411,15 @@ const chainStr=e=>e.prev+'|'+JSON.stringify([e.id,e.ts,e.dev,e.n,e.kind,e.cid||'
 let q=Promise.resolve();
 function addEvent(o){
  const p=q.then(async()=>{
+  if(RO)throw new Error('이 창은 멈춰 있습니다. 다른 창에서 찍어주세요');
+  if(gsOn()&&cfg.gsHold)throw new Error(gsConflict?'기록 번호가 시트와 겹쳐 저장을 멈췄습니다. 관리자에게 알려주세요':'시트에서 이 기기 기록을 받아오는 중입니다. 잠시 뒤 다시 찍어주세요');
+  if(!booted)throw new Error('준비 중입니다. 잠시 뒤 다시 찍어주세요');
   const e=Object.assign({id:rid(),ts:nowStr(),dev:cfg.deviceId,n:cfg.n+1},o);
+  if(!validEv(e))throw new Error('기록 값이 올바르지 않아 저장하지 않았습니다');   // 시트가 거부할 기록은 처음부터 만들지 않음
   e.prev=cfg.lastH;e.h=await sha(chainStr(e));
+  try{await evAdd(e)}   // 기기 저장소에 확실히 들어간 뒤에만 아래로
+  catch(x){if(x.order){dupWin()}throw x}   // 다른 창이 먼저 썼음 → 이 창은 멈춤 (잠금 기능이 없는 브라우저 대비)
   own.push(e);
-  if(!ls.set('events',own)){own.pop();throw new Error('이 PC에 저장하지 못했습니다')}
   cfg.n=e.n;cfg.lastH=e.h;saveCfg();dirty();setTimeout(()=>{syncNow();gsSync()},50);
   return e;
  });
@@ -432,7 +441,7 @@ async function verifyAll(){
   if(seen[dev]&&mx<seen[dev])p.push(`장치 "${v.name}"의 기록 수가 줄었습니다 (${seen[dev]}건 → ${mx}건).`);
   else seen[dev]=mx;
  }
- ls.set('seen',seen);problems=p;renderBanner();
+ ls.set('seen',seen);problems=bootProblems.concat(p);renderBanner();
 }
 
 /* ───────── 음성 ───────── */
@@ -444,14 +453,58 @@ const who=name=>cfg.sayName?name+', ':'';
 
 /* ───────── 공유폴더 동기화 ───────── */
 let dirH=null,syncState='off',lastSync=null,syncing=false,ownWritten=-1,remoteSig='',syncErr='';
-function idb(){return new Promise((res,rej)=>{const r=indexedDB.open('sikdak',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+/* 기기 저장소 IndexedDB 'sikdak' v2: kv(공유폴더 손잡이 등) + ev(이 기기 기록, 열쇠=n). 한 번 열어 계속 씀 */
+let _db=null;
+function idb(){return _db||(_db=new Promise((res,rej)=>{const r=indexedDB.open('sikdak',2);
+ r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains('kv'))db.createObjectStore('kv');if(!db.objectStoreNames.contains('ev'))db.createObjectStore('ev',{keyPath:'n'})};
+ r.onsuccess=()=>{const db=r.result;db.onversionchange=()=>{db.close();_db=null;dupWin()};res(db)};r.onerror=()=>{_db=null;rej(r.error)}}))}
+const txDone=t=>new Promise((res,rej)=>{t.oncomplete=()=>res(true);t.onabort=t.onerror=()=>rej(t.error)});
+async function evAll(){const db=await idb();return new Promise((res,rej)=>{const r=db.transaction('ev').objectStore('ev').getAll();r.onsuccess=()=>res(r.result.sort((a,b)=>a.n-b.n));r.onerror=()=>rej(r.error)})}
+/* 1건 추가: '저장된 마지막 기록이 바로 앞 번호·같은 사슬인지' 확인과 추가를 한 트랜잭션에서 → 두 창이 같은 번호를 쓰는 일 원천 차단
+   완료(oncomplete) 뒤에만 성공 → 그 뒤에야 '확인되었습니다' 표시·음성 */
+async function evAdd(e){
+ const db=await idb(),t=db.transaction('ev','readwrite'),s=t.objectStore('ev'),done=txDone(t);let order=false;
+ const c=s.openCursor(null,'prev');
+ c.onsuccess=()=>{const last=c.result?c.result.value:null;if((last?last.n:0)!==e.n-1||(last?last.h:'')!==(e.prev||'')){order=true;t.abort();return}s.add(e)};
+ try{await done}catch(x){if(order){const err=new Error('저장 순서가 맞지 않아 저장하지 않았습니다 (다른 창에서 기록 중)');err.order=true;throw err}throw new Error('기기 저장소에 저장하지 못했습니다'+(x&&x.name==='QuotaExceededError'?' (저장 공간 부족)':''))}
+}
+/* 전체 바꾸기 (백업 복원·번호 복구·이사): 지우기와 넣기를 한 트랜잭션에서 → 중간에 끊기면 그대로 이전 상태 */
+/* exp={n,h}: 저장된 마지막 기록이 이 창이 아는 것과 같을 때만 바꿈 (같은 트랜잭션에서 확인 → 잠금 기능이 없는 브라우저에서 오래된 창이 새 기록을 덮어쓰지 않게) */
+async function evReplace(list,exp){
+ const db=await idb(),t=db.transaction('ev','readwrite'),s=t.objectStore('ev'),done=txDone(t);let order=false;
+ const go=()=>{s.clear();for(const e of list)s.put(e)};
+ if(exp){const c=s.openCursor(null,'prev');c.onsuccess=()=>{const last=c.result?c.result.value:null;if((last?last.n:0)!==(exp.n||0)||(last?last.h:'')!==(exp.h||'')){order=true;t.abort();return}go()}}else go();
+ try{await done}catch(x){if(order){const err=new Error('저장 순서가 맞지 않아 바꾸지 않았습니다 (다른 창에서 기록 중)');err.order=true;throw err}throw x}
+}
+const evLast=()=>({n:cfg.n||0,h:cfg.lastH||''});
+/* 브라우저 저장소(localStorage)에 있던 예전 기록을 IndexedDB로 한 번 옮김
+   ① 읽기(예전 압축도 풂) ② 한 트랜잭션으로 넣기 ③ 다시 읽어 건수·해시 비교 → 다르면 비우고 오류(다음에 처음부터 다시)
+   예전 기록은 시트가 다 받았다고 확인한 뒤에만 지움 (lsOldN) */
+var lsOldN=0,IDB_OK=false;   // var: 위쪽 saveCfg가 먼저 불려도 오류 없게
+async function migrateLs(){
+ const raw=localStorage.getItem(P+'events');if(raw==null)return;
+ let L;try{L=JSON.parse(__lzDec(raw))}catch(e){bootProblems.push('예전 기록(브라우저 저장소)을 읽지 못해 옮기지 않았습니다. 관리자에게 알려주세요');return}
+ if(!Array.isArray(L)||!L.length){localStorage.removeItem(P+'events');return}
+ L.sort((a,b)=>a.n-b.n);
+ const have=await evAll(),same=(a,b)=>a.every((e,i)=>!b[i]||b[i].h===e.h);
+ if(have.length){
+  if(have.length>=L.length&&same(L,have)){lsOldN=L[L.length-1].n;return}   // 이미 옮김
+  if(!same(have,L)){bootProblems.push('예전 기록과 기기 저장소 기록이 서로 달라 옮기지 않았습니다. 관리자에게 알려주세요');return}
+ }
+ if(!await verifyChain(L))bootProblems.push('예전 기록 사슬 검사 실패 · 그대로 옮기고 경고를 남깁니다');
+ await evReplace(L,have.length?{n:have[have.length-1].n,h:have[have.length-1].h}:{n:0,h:''});
+ const back=await evAll();
+ if(back.length!==L.length||back.some((e,i)=>e.h!==L[i].h||e.id!==L[i].id)){await evReplace([]);throw new Error('기록 옮기기 확인 실패')}
+ lsOldN=L[L.length-1].n;
+}
+function dropLsOld(){if(lsOldN&&(cfg.gsAck||0)>=lsOldN){try{localStorage.removeItem(P+'events')}catch(e){}lsOldN=0}}   // 시트가 다 받은 뒤에만
 async function idbGet(k){const db=await idb();return new Promise(res=>{const r=db.transaction('kv').objectStore('kv').get(k);r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)})}
 async function idbSet(k,v){const db=await idb();return new Promise(res=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res(true);t.onerror=()=>res(false)})}
 // 상태가 바뀔 때만 설정 화면을 다시 그림 (5초마다 다시 그리면 입력 중이던 칸이 지워짐)
 function setSync(s,err){const ch=s!==syncState||(err||'')!==syncErr;syncState=s;syncErr=err||'';renderSyncChip();if(ch&&view==='admin'&&atab==='set')renderAdmin()}
 function renderSyncChip(){
  const c=$('#syncChip');
- if(gsOn()){const un=gsUnsent(),m={ok:[un?'warn':'',un?`구글시트 미전송 ${n0(un)}건`:'구글시트 '+(gsLast?fmt(gsLast).slice(11,16):'연결됨')],err:['warn',`시트 연결 대기 · 이 기기에 저장 중${un?' · 미전송 '+n0(un)+'건':''}`],off:['warn','구글시트 연결 중']}[gsState];c.className='chip '+m[0];c.querySelector('span').textContent=m[1];return}
+ if(gsOn()){const un=view==='admin'?gsUnsent():0/* 미전송 건수는 관리 화면에서만 (등록 화면에는 안 보임) */,m={ok:[un?'warn':'',un?`구글시트 미전송 ${n0(un)}건`:'구글시트 '+(gsLast?fmt(gsLast).slice(11,16):'연결됨')],err:['warn',`시트 연결 대기 · 이 기기에 저장 중${un?' · 미전송 '+n0(un)+'건':''}`],off:['warn','구글시트 연결 중']}[gsState];c.className='chip '+m[0];c.querySelector('span').textContent=m[1];return}
  const map={off:['warn',window.showDirectoryPicker?'공유폴더 미설정':'구글 시트 미설정'],perm:['warn','공유폴더 다시 연결 필요'],err:['warn','연결 대기 · 이 PC에 저장 중'],ok:['',lastSync?'동기화 '+fmt(lastSync).slice(11,16):'공유폴더 연결됨']};
  const[k,t]=map[syncState];c.className='chip '+k;c.querySelector('span').textContent=t;
 }
@@ -469,7 +522,7 @@ async function pickFolder(){
 async function reconnect(){if(!dirH)return pickFolder();try{if(await dirH.requestPermission({mode:'readwrite'})==='granted'){setSync('ok');ownWritten=-1;syncNow()}}catch(e){toast('다시 연결하지 못했습니다.','bad')}}
 async function writeJson(name,obj){const fh=await dirH.getFileHandle(name,{create:true});const w=await fh.createWritable();await w.write(JSON.stringify(obj));await w.close()}
 async function syncNow(){
- if(!dirH||syncing||syncState==='perm'||syncState==='off')return;
+ if(RO||!booted||!dirH||syncing||syncState==='perm'||syncState==='off')return;
  syncing=true;
  try{
   const ownName=`식사기록_${cfg.deviceId}.json`;
@@ -489,7 +542,7 @@ async function syncNow(){
     }else if(name==='업체설정.json')remoteC=JSON.parse(await(await h.getFile()).text());
    }catch(e){bad.push(`"${name}" 파일을 읽지 못했습니다.`)}
   }
-  if(remoteC&&remoteC.updated>cfg.companiesUpdated&&Array.isArray(remoteC.companies)){companies=remoteC.companies;cfg.companiesUpdated=remoteC.updated;ls.set('companies',companies);saveCfg();draft=null;_rec=null;if(view==='admin')renderAdmin()}
+  if(remoteC&&remoteC.updated>cfg.companiesUpdated&&Array.isArray(remoteC.companies)){companies=keepSolo(remoteC.companies);cfg.companiesUpdated=remoteC.updated;ls.set('companies',companies);saveCfg();draft=null;_rec=null;if(view==='admin')renderAdmin()}
   else if(cfg.companiesUpdated&&(!remoteC||remoteC.updated<cfg.companiesUpdated))await writeJson('업체설정.json',{updated:cfg.companiesUpdated,by:cfg.deviceName,companies});
   const sig=await sha(texts.sort().join('\n\u0000'));   // 파일 내용이 한 글자라도 바뀌면 다시 검증
   if(sig!==remoteSig){remoteSig=sig;remote=next;await verifyAll();dirty()}
@@ -502,20 +555,31 @@ setInterval(syncNow,5000);
 
 /* ───────── 구글 시트 동기화 (Apps Script 웹 앱) ─────────
    · 보내기: 이 기기 기록 중 시트가 아직 받지 않은 것(n > gsAck)만, 순번대로. 시트는 빈 번호 없이 이어지는 것만 받음
-   · 받기: 시트 행 번호(gsRows) 이후의 새 행만 → 다른 기기 기록으로 합침, 사슬 검증
+   · 받기: 장치별로 받은 마지막 번호(since) 뒤의 기록만, 시트의 열린 달(이번 달·지난달) 탭에서 → 다른 기기 기록으로 합침, 사슬 검증
+   · 맞춰 보기(gsFull): 시트에 이 기기가 모르는 이 기기 기록이 있으면 먼저 받아 비교 → 되살리기 또는 번호 복구
    · 업체설정: 마지막에 저장한 것이 기준 (공유폴더와 같은 규칙)                                   */
-let gsState='off',gsErr='',gsLast=null,gsBusy=false,gsAgain=false,gsRows=0,gsRemote=new Map();
+let gsState='off',gsErr='',gsLast=null,gsBusy=false,gsAgain=false,gsRemote=new Map();
+let gsKnownAck=null,gsFull=false,gsFullN=0,gsFullBase=0;
+var gsMon=(g=>g&&g.m&&typeof g.m==='object'&&Number.isInteger(g.v)?g:{v:-1,m:{}})(ls.get('gsMon'));   // 기기에도 보관 (다시 켠 뒤 시트에 닿기 전에도 같은 숫자)   // 시트 '월별'의 닫힌 달(지난달보다 앞) 합계. 앱은 열린 달 기록만 받으므로 그 앞 달 숫자는 이것으로 (var: 위쪽 monthStats가 먼저 불려도 오류 없게)   // 시트가 마지막으로 알려 준 이 기기 번호 · 맞춰 보기 상태
 const gsOn=()=>!!cfg.gsUrl;
 const gsUnsent=()=>own.filter(e=>e.n>(cfg.gsAck||0)).length;
 const GS_URL=/^https:\/\/script\.google\.com\/(macros|a\/macros\/[^/]+)\/s\/[\w-]+\/exec$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/\S*$/;
 function setGs(s,err){const ch=s!==gsState||(err||'')!==gsErr;gsState=s;gsErr=err||'';renderSyncChip();if(ch&&view==='admin'&&atab==='set')renderAdmin()}
 async function gsSync(){
- if(!gsOn())return;
+ if(RO||!booted||!gsOn())return;   // 멈춘 창(다른 창에서 이미 열림)·준비 전에는 주고받지 않음
  if(gsBusy){gsAgain=true;return}
  gsBusy=true;gsAgain=false;let more=false;
  try{
-  const send=own.filter(e=>e.n>(cfg.gsAck||0)).sort((a,b)=>a.n-b.n).slice(0,300);
-  const body={key:cfg.gsKey||'',dev:cfg.deviceId,name:cfg.deviceName,from:gsRows,events:send};
+  // 보내도 되는 때: 시트가 알려 준 이 기기 마지막 번호(ackN)가 우리가 '보냄'으로 아는 번호와 같을 때만
+  // (시트에 모르는 이 기기 기록이 있으면 먼저 전부 받아 맞춰 본 뒤에 보냄 → 시트 사슬이 갈라지지 않게)
+  const canSend=!gsFull&&!gsConflict&&gsKnownAck===(cfg.gsAck||0);
+  const send=canSend?own.filter(e=>e.n>(cfg.gsAck||0)).sort((a,b)=>a.n-b.n).slice(0,300):[];
+  // 받을 위치: 장치별 받은 마지막 번호(since). 이 기기 기록은 평소엔 안 받고, 맞춰 보기(gsFull)일 때만 모든 달에서 받음
+  const since={};gsRemote.forEach((v,dev)=>{since[dev]=v.maxN||0});
+  since[cfg.deviceId]=gsFull?gsFullN:Number.MAX_SAFE_INTEGER;
+  const body={key:cfg.gsKey||'',dev:cfg.deviceId,name:cfg.deviceName,events:send,since};
+  if(gsFull)body.all=true;
+  body.monV=gsMon.v;   // 닫힌 달 월별 합계: 가진 판과 다를 때만 시트가 보냄
   const coSent=cfg.companiesUpdated>(cfg.gsCoUp||0)?cfg.companiesUpdated:0;
   if(coSent)body.companies={updated:coSent,by:cfg.deviceName,list:companies};
   const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),25000);
@@ -524,48 +588,132 @@ async function gsSync(){
   catch(e){throw new Error(e.name==='AbortError'?'응답 시간 초과':navigator.onLine===false?'인터넷 연결 없음':'주소 또는 배포 설정 확인 (액세스: 모든 사용자)')}
   finally{clearTimeout(tm)}
   if(!d||!d.ok)throw new Error((d&&d.error)||'시트 응답 오류');
-  if(typeof d.ackN!=='number'||!Array.isArray(d.rows))throw new Error('Apps Script 버전이 맞지 않습니다');
-  if(d.ackN>cfg.n)toast(`시트에 이 기기 기록이 ${n0(d.ackN)}건 있는데 이 기기에는 ${n0(cfg.n)}건뿐입니다. 관리자에게 알려 주세요.`,'bad');
-  cfg.gsAck=Math.min(d.ackN,cfg.n);
+  if(typeof d.ackN!=='number'||!Array.isArray(d.rows)||'from' in d)throw new Error('Apps Script 버전이 맞지 않습니다 (새 버전으로 배포해주세요)');
+  if(typeof d.now==='number'){const was=Math.abs(clockOff)>120000;clockOff=d.now-Date.now();if(was!==(Math.abs(clockOff)>120000))renderBanner()}   // 탭 시계 점검 (시트 서버 시각과 비교, 2분 넘게 다르면 경고)
   if(coSent)cfg.gsCoUp=Math.max(cfg.gsCoUp||0,coSent);
   let changed=false;
-  for(const e of d.rows){
-   if(!e||e.dev===cfg.deviceId)continue;
-   let v=gsRemote.get(e.dev);if(!v){v={name:e.devName||'이름 없는 장치',events:[]};gsRemote.set(e.dev,v)}
-   if(e.devName)v.name=e.devName;v.events.push(e);changed=true;
+  if(d.mon&&typeof d.mon==='object'&&Number.isInteger(d.monV)){   // 닫힌 달 월별 합계 (형식이 어긋난 줄은 버림)
+   const m={};for(const[mo,list]of Object.entries(d.mon)){if(!/^\d{4}-\d\d$/.test(mo)||!Array.isArray(list))continue;
+    m[mo]=list.filter(r=>Array.isArray(r)&&Number.isInteger(r[2])&&r[2]>=0&&Number.isInteger(r[3])&&r[3]>=0).map(r=>({cid:String(r[0]||r[1]),name:String(r[1]),n:r[2],qty:r[3]}))}
+   gsMon={v:d.monV,m};ls.set('gsMon',gsMon);changed=true;
   }
-  gsRows=d.from+d.count;more=!!d.more||gsUnsent()>0&&send.length===300;
+  for(const e of d.rows){
+   if(!validEv(e))continue;   // 형식이 어긋난 행은 버림 (숫자 오염·화면 삽입 방지)
+   if(e.dev===cfg.deviceId){if(gsFull){gsMine.set(e.n,e);gsFullN=Math.max(gsFullN,e.n)}continue}
+   let v=gsRemote.get(e.dev);if(!v){v={name:e.devName||'이름 없는 장치',events:[],ids:new Set(),maxN:0};gsRemote.set(e.dev,v)}
+   if(e.devName)v.name=e.devName;
+   v.maxN=Math.max(v.maxN,e.n);
+   if(!v.ids.has(e.id)){v.ids.add(e.id);v.events.push(e);changed=true}
+  }
+  gsKnownAck=d.ackN;
+  if(send.length){if(d.ackN<=send[send.length-1].n&&d.ackN>=(cfg.gsAck||0))cfg.gsAck=d.ackN}   // 보낸 것 중 시트가 받은 데까지
+  else if(!gsFull&&d.ackN<(cfg.gsAck||0))cfg.gsAck=d.ackN;   // 시트가 바뀌어 기록이 줄었음 → 그 뒤부터 다시 보냄
+  if(!gsFull&&!gsConflict&&d.ackN>(cfg.gsAck||0)&&!send.length){gsFull=true;gsFullBase=gsFullN=cfg.gsAck||0;gsMine=new Map();more=true}   // 시트에 모르는 이 기기 기록 → '보냄' 다음 번호부터 받아 맞춰 보기
+  else if(gsFull&&!d.more){
+   // 맞춰 보기: ① 겹치는 번호는 ID가 모두 같아야 함 ② 이 기기에 없는 뒤쪽은 사슬이 이어지면 되살림 ③ 아니면 번호 복구(gsRepair)
+   gsFull=false;
+   const upTo=Math.min(d.ackN,cfg.n),byN=new Map(own.map(x=>[x.n,x]));let ok=true;
+   for(let i=gsFullBase+1;i<=upTo;i++){/* '보냄'까지(gsFullBase)는 이미 시트와 같다고 확인된 번호 */const s=gsMine.get(i),m=byN.get(i);if(!s||!m||s.id!==m.id){ok=false;break}}
+   if(ok&&d.ackN>cfg.n){   // 뒤쪽 되살리기: 등록과 같은 줄(q)에서 1건씩 (그사이 새 등록이 끼면 evAdd가 막음)
+    const job=q.then(async()=>{let k=0;for(let i=cfg.n+1;i<=d.ackN;i++){const s=gsMine.get(i);if(!s||s.prev!==(cfg.lastH||''))break;const x=Object.assign({},s);delete x.devName;try{await evAdd(x)}catch(err){break}own.push(x);cfg.n=x.n;cfg.lastH=x.h;k++}if(k)saveCfg();return k});
+    q=job.catch(()=>{});const k=await job.catch(()=>0);
+    if(k){ownWritten=-1;changed=true;toast(`시트에서 이 기기 기록 ${n0(k)}건을 되살렸습니다.`)}
+    if(cfg.n<d.ackN)ok=false;
+   }
+   if(ok){cfg.gsAck=Math.min(d.ackN,cfg.n);gsRepairTry=0}
+   else{
+    for(const x of own)if(x.n<=gsFullBase&&!gsMine.has(x.n))gsMine.set(x.n,x);   // 확인된 앞쪽은 이 기기 것으로 채움
+    const job=q.then(()=>gsRepair(d.ackN));q=job.catch(()=>{});const r=await job.catch(()=>false);   // 등록과 겹치지 않게 등록 줄(q)에서
+    if(r){gsConflict=false;gsKnownAck=d.ackN;ownWritten=-1;_rec=null;changed=true;
+     toast(`기록 번호를 시트에 맞췄습니다. 시트에서 ${n0(r.got)}건을 받고, 이 기기 기록 ${n0(r.moved)}건은 뒤 번호로 옮겼습니다 (업체·인원·시각은 그대로).`)}
+    else gsConflict=true;   // 자동 복구 실패 → 보내기·등록을 멈추고 관리자에게 알림 (다시 열거나 시트 주소를 다시 넣으면 재시도)
+   }
+   gsMine=new Map();more=true;
+  }
+  cfg.gsHold=d.ackN>cfg.n;   // 시트에 이 기기 기록이 더 있음 → 다 받을 때까지 새 등록을 막아 번호가 겹치지 않게
+  if(!gsFull&&!gsConflict)dropLsOld();
+  const canNow=!gsFull&&!gsConflict&&gsKnownAck===(cfg.gsAck||0);
+  more=more||!!d.more||canNow&&gsUnsent()>0&&(!send.length||send.length===300);
   const rc=d.companies;
-  if(rc&&rc.updated>cfg.companiesUpdated&&Array.isArray(rc.list)&&rc.list.length){companies=rc.list;cfg.companiesUpdated=rc.updated;cfg.gsCoUp=rc.updated;ls.set('companies',companies);draft=null;_rec=null;changed=true}
-  saveCfg();gsLast=new Date();setGs('ok');
+  if(rc&&rc.updated>cfg.companiesUpdated&&Array.isArray(rc.list)&&rc.list.length&&rc.list.every(c=>c&&ID_RE.test(String(c.id)))){companies=keepSolo(rc.list);cfg.companiesUpdated=rc.updated;cfg.gsCoUp=rc.updated;ls.set('companies',companies);draft=null;_rec=null;changed=true}
+  saveCfg();gsLast=new Date();gsFails=0;
+  if(gsConflict)setGs('err','이 기기 기록 번호가 시트와 겹칩니다(백업 복원 뒤 생길 수 있음). 관리자에게 알려주세요');else setGs('ok');
   if(changed){await verifyAll();dirty();if(view==='admin'&&atab!=='set')renderAdmin()}
- }catch(e){setGs('err',e.message)}
+ }catch(e){gsFails++;gsFailAt=Date.now();setGs('err',e.message)}
  finally{gsBusy=false;if(more||gsAgain)setTimeout(gsSync,300)}
 }
-function gsReset(){gsRows=0;gsRemote=new Map();_rec=null}
-setInterval(gsSync,30000);
+let gsConflict=false,gsFails=0;var clockOff=0,gsMine=new Map(),gsRepairTry=0;
+function gsReset(){gsRemote=new Map();gsMine=new Map();gsMon={v:-1,m:{}};try{localStorage.removeItem(P+'gsMon')}catch(e){}gsConflict=false;gsFull=false;gsKnownAck=null;_rec=null}
+/* 번호 겹침 복구: 시트 주소 없이 백업을 되살린 뒤 찍은 기록이, 시트에 이미 있는 이 기기의 같은 번호와 겹친 경우
+   ① 앞에서부터 ID가 같은 데까지(k번)는 그대로 ② 시트의 k+1~ackN번은 시트 것을 받음(시트 사슬이 온전할 때만)
+   ③ 이 기기에만 있는 기록은 ackN 뒤 번호로 다시 매기고 사슬을 새로 계산 (ID·업체·인원·시각은 그대로) → 다음 전송에서 시트로 감 */
+async function gsRepair(ackN){
+ for(let i=1;i<=ackN;i++)if(!gsMine.has(i))return false;
+ const byN=new Map(own.map(x=>[x.n,x]));let k=0;
+ while(k<ackN&&byN.has(k+1)&&byN.get(k+1).id===gsMine.get(k+1).id)k++;
+ const out=own.filter(x=>x.n<=k).sort((a,b)=>a.n-b.n);
+ let prev=k?out[k-1].h:'';
+ for(let i=k+1;i<=ackN;i++){const e=Object.assign({},gsMine.get(i));delete e.devName;if(e.prev!==prev||await sha(chainStr(e))!==e.h)return false;out.push(e);prev=e.h}
+ const sheetIds=new Set(out.map(x=>x.id));
+ const moved=own.filter(x=>x.n>k&&!sheetIds.has(x.id)).sort((a,b)=>a.n-b.n);
+ let n=ackN;
+ for(const x of moved){const e=Object.assign({},x,{n:++n,prev});e.h=await sha(chainStr(e));out.push(e);prev=e.h}
+ if(!await verifyChain(out))return false;
+ try{await evReplace(out,evLast())}catch(e){if(e.order)dupWin();return false}   // 한 트랜잭션: 실패하면 기기 저장소는 그대로 (다른 창이 썼으면 이 창을 멈춤)
+ own=out;
+ Object.assign(cfg,{n,lastH:prev,gsAck:ackN,gsHold:false});saveCfg();
+ return {got:ackN-k,moved:moved.length};
+}
+/* 시트에서 받은 기록 형식 검사: 어긋나면 화면·합계에 넣지 않음 */
+const ID_RE=/^[\w-]{1,40}$/,TS_RE=/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
+function validEv(e){
+ return !!e&&typeof e.dev==='string'&&ID_RE.test(e.dev)&&typeof e.id==='string'&&ID_RE.test(e.id)&&TS_RE.test(e.ts)&&Number.isInteger(e.n)&&e.n>0
+  &&(e.kind==='reg'||e.kind==='fix'||e.kind==='cancel')
+  &&(e.kind==='cancel'||Number.isInteger(e.qty)&&e.qty>=1&&e.qty<=MAXQ)
+  &&(e.kind==='reg'||typeof e.ref==='string'&&ID_RE.test(e.ref))
+  &&(e.cid==null||typeof e.cid==='string'&&ID_RE.test(e.cid));
+}
+/* 찍으면 바로 보냄(addEvent). 인터넷이 끊겨 못 보낸 건 기기에 모아 두었다가 아래 때 한꺼번에 보냄
+   실패가 이어지면 간격을 늘림: 10초 → 20초 → 40초 … 최대 5분 */
+setInterval(()=>{if(gsFails&&Date.now()-gsFailAt<Math.min(300000,10000*2**(gsFails-1)))return;if(gsUnsent()>0||cfg.gsHold||Date.now()-(gsLast||0)>=30000)gsSync()},10000);
+let gsFailAt=0;
 window.addEventListener('online',()=>gsSync());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)gsSync()});   // 화면이 다시 켜지면 바로
+if(!LS_OK)setTimeout(()=>ls.set('__t',1),800);   // 저장이 막힌 창이면 켜자마자 안내
 
 /* ───────── 화면 전환 · 공통 ───────── */
 let view='kiosk',atab='month',selMonth=null,logDate=null,logCo='',draft=null,lastAct=Date.now();
 function renderBanner(){
- const b=$('#banner');
- if(problems.length){b.className='banner';b.innerHTML='기록 검증 경고 · '+problems.map(esc).join(' / ');b.hidden=false}
+ const b=$('#banner'),msgs=[];
+ if(problems.length)msgs.push('기록 검증 경고 · '+problems.map(esc).join(' / '));
+ // 시계가 틀리면 다른 날·다른 달로 청구됨
+ if(Math.abs(clockOff)>120000)msgs.push(`태블릿 시계가 ${n0(Math.round(Math.abs(clockOff)/60000))}분 ${clockOff>0?'느립니다':'빠릅니다'} · 태블릿 설정 → 날짜 및 시간 → 자동으로 설정을 켜주세요`);
+ if(msgs.length){b.className='banner';b.innerHTML=msgs.join('<br>');b.hidden=false}
  else b.hidden=true;
  $('#kiosk').classList.toggle('hasbanner',!b.hidden);
 }
 function setView(v){
- view=v;$('#kiosk').hidden=v!=='kiosk';$('#admin').hidden=v!=='admin';
+ if(view==='admin'&&v!=='admin')pinOkUntil=Date.now()+PIN_PASS;   // 관리 화면을 나간 때부터 10분
+ view=v;$('#kiosk').hidden=v!=='kiosk';fsk();$('#admin').hidden=v!=='admin';
  $('#viewBtn').textContent=v==='admin'?'등록 화면':'관리';
  if(v==='admin'){draft=null;renderAdmin()}else toIdle();
 }
 $('#viewBtn').onclick=async()=>{if(view==='admin')setView('kiosk');else await openAdmin()};
 $('#fsBtn').onclick=()=>{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})};
-$('#syncChip').onclick=()=>{if(gsOn()){gsSync();toast('구글시트와 주고받는 중입니다.');return}if(syncState==='perm')reconnect();else if(syncState==='ok'||syncState==='err')syncNow();else if(view==='admin'){atab='set';renderAdmin()}else toast('관리 → 설정에서 공유폴더를 지정하세요.')};
+const isFs=()=>!!document.fullscreenElement||matchMedia('(display-mode: fullscreen)').matches;
+const fsk=()=>{document.body.classList.toggle('fsk',isFs()&&view==='kiosk');document.body.classList.toggle('kv',view==='kiosk');renderSyncChip()};fsk();
+// 전체 화면 기억: 켜면 기억. 풀릴 때는 사람이 푼 것(화면이 보이는 채로 뒤로·Esc·버튼)만 끔.
+// 화면 꺼짐·앱 전환처럼 시스템이 푼 것(그 무렵 화면이 가려짐)은 기억을 유지 → 다음에 누를 때 다시 전체 화면
+let hiddenAt=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now()});
+document.addEventListener('fullscreenchange',()=>{fsk();if(document.fullscreenElement){cfg.fs=true;saveCfg();return}
+ setTimeout(()=>{if(!document.fullscreenElement&&!document.hidden&&Date.now()-hiddenAt>1500){cfg.fs=false;saveCfg()}},600)});
+// 앱 업데이트 등으로 새로 열리면 전체 화면이 풀림 → 등록 화면을 처음 누를 때 다시 전체 화면으로 (브라우저는 누를 때만 허용)
+document.addEventListener('pointerdown',()=>{if(cfg.fs&&view==='kiosk'&&!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})},true);
+$('#syncChip').onclick=()=>{if(gsOn()){gsSync();toast('구글시트와 주고받는 중입니다.');return}if(syncState==='perm')reconnect();else if(syncState==='ok'||syncState==='err')syncNow();else if(view==='admin'){atab='set';renderAdmin()}else toast('관리 → 설정에서 공유폴더를 지정해주세요.')};
 function tickClock(){const d=new Date();$('#clock').textContent=`${d.getMonth()+1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})  ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`}
 setInterval(tickClock,1000);tickClock();
 ['pointerdown','keydown'].forEach(t=>document.addEventListener(t,()=>lastAct=Date.now(),true));
-setInterval(()=>{if(view==='admin'&&Date.now()-lastAct>5*60000){closeModal();setView('kiosk');toast('5분 동안 사용이 없어 관리 화면을 잠갔습니다.')}},15000);
+setInterval(()=>{if(view==='admin'&&Date.now()-lastAct>5*60000){closeModal();setView('kiosk');pinOkUntil=0;toast('5분 동안 사용이 없어 관리 화면을 잠갔습니다.')}},15000);
 
 /* 모달 */
 let modalClose=null;
@@ -576,7 +724,9 @@ function modal({title='',body='',buttons=[],cls='',onOpen,onClose}){
  document.body.appendChild(bg);
  const close=()=>{if(!bg.isConnected)return;bg.remove();if(modalClose===close)modalClose=null;onClose&&onClose()};
  modalClose=close;
- bg.querySelectorAll('.mbtns .btn').forEach(el=>el.onclick=async()=>{const b=buttons[+el.dataset.i];const r=b.act?await b.act(bg):undefined;if(r!==false)close()});
+ // 처리하는 동안 버튼을 막아 두 번 눌러도 한 번만 저장
+ let busy=false;
+ bg.querySelectorAll('.mbtns .btn').forEach(el=>el.onclick=async()=>{if(busy)return;busy=true;const b=buttons[+el.dataset.i];let r;try{r=b.act?await b.act(bg):undefined}finally{busy=false}if(r!==false)close()});
  onOpen&&onOpen(bg,close);
  return close;
 }
@@ -584,33 +734,62 @@ const closeModal=()=>modalClose&&modalClose();
 
 /* ───────── 관리자 PIN ───────── */
 async function pbk(pin,salt){if(!HAS_SUBTLE){let h=salt+'|'+pin;for(let i=0;i<3000;i++)h=sha256js(h+pin);return 'js:'+h}const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:150000,hash:'SHA-256'},key,256))}
-function pinPad(title,sub){return new Promise(res=>{
+/* PIN: 숫자 4~8자리. len을 알면(기존 PIN) 그 자리수에서 자동 확인, 모르면(새로 만들기) [확인] */
+const PIN_MIN=4,PIN_MAX=8,PIN_PASS=10*60000;let pinOkUntil=0;
+function pinPad(title,sub,len){return new Promise(res=>{
  let v='',done=false;
  const finish=x=>{if(done)return;done=true;res(x);closeModal()};
- modal({title,cls:'',body:`<p class="sub" style="text-align:center;margin:0">${sub}</p><div class="pindots">${'<span></span>'.repeat(6)}</div>
-  <div class="pinkeys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-k="${n}">${n}</button>`).join('')}<button class="k2" data-k="del">지우기</button><button data-k="0">0</button><button class="k2" data-k="esc">닫기</button></div>`,
+ modal({title,cls:'',body:`<p class="sub" style="text-align:center;margin:0">${sub}</p><div class="pindots"></div>
+  <div class="pinkeys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-k="${n}"><i class="mid">${n}</i></button>`).join('')}<button class="k2" data-k="del">지우기</button><button data-k="0"><i class="mid">0</i></button><button class="k2" data-k="ok">확인</button></div>
+  <p style="text-align:center;margin:12px 0 0"><button class="btn" data-k="esc">닫기</button></p>`,
   onClose:()=>finish(null),
   onOpen:(bg)=>{
-   const draw=()=>bg.querySelectorAll('.pindots span').forEach((s,i)=>s.classList.toggle('f',i<v.length));
-   const key=k=>{if(k==='esc')return finish(null);if(k==='del')v=v.slice(0,-1);else if(v.length<6)v+=k;draw();if(v.length===6)setTimeout(()=>finish(v),120)};
-   bg.querySelectorAll('.pinkeys button').forEach(b=>b.onclick=()=>key(b.dataset.k));
+   const draw=()=>{bg.querySelector('.pindots').innerHTML=Array.from({length:len||Math.max(PIN_MIN,v.length)},(_,i)=>`<span class="${i<v.length?'f':''}"></span>`).join('')};draw();
+   const key=k=>{if(k==='esc')return finish(null);
+    if(k==='ok'){const need=len||PIN_MIN;if(v.length<need)return toast(len?`숫자 ${len}자리를 모두 눌러주세요.`:`숫자 ${PIN_MIN}자리 이상 눌러주세요.`,'bad');return finish(v)}
+    if(k==='del')v=v.slice(0,-1);else if(v.length<(len||PIN_MAX))v+=k;draw();if(len&&v.length===len)setTimeout(()=>{if(!card)finish(v)},120)};
+   bg.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>key(b.dataset.k));
    bg.tabIndex=-1;bg.focus();
-   bg.addEventListener('keydown',e=>{if(/^[0-9]$/.test(e.key))key(e.key);else if(e.key==='Backspace')key('del');else if(e.key==='Escape')key('esc');e.stopPropagation()});
+   // 카드 리더기는 숫자를 아주 빠르게(키 사이 40ms 미만) 입력 → 카드로 보고 PIN 입력·실패 횟수에 넣지 않음
+   let lastK=0,card=false,cardT;
+   bg.addEventListener('keydown',e=>{const t=performance.now(),gap=t-lastK;lastK=t;
+    if(/^[0-9]$/.test(e.key)||e.key==='Enter'){if(gap<40){if(!card){card=true;v='';draw();toast('카드가 찍혔습니다. PIN은 화면의 숫자를 눌러주세요.','bad')}clearTimeout(cardT);cardT=setTimeout(()=>{card=false},400)}if(card){e.stopPropagation();return}}
+    if(/^[0-9]$/.test(e.key))key(e.key);else if(e.key==='Backspace')key('del');else if(e.key==='Enter')key('ok');else if(e.key==='Escape')key('esc');e.stopPropagation()});
   }});
 })}
 async function openAdmin(){
+ if(Date.now()<pinOkUntil){setView('admin');dayClose();return}   // 한 번 확인하면 10분 동안 PIN 생략
  if(!cfg.pin){
-  const a=await pinPad('관리자 PIN 만들기','처음 한 번, 숫자 6자리를 정하세요');if(!a)return;
-  const b=await pinPad('관리자 PIN 만들기','한 번 더 입력하세요');if(!b)return;
-  if(a!==b){toast('두 PIN이 다릅니다. 다시 해 주세요.','bad');return}
-  const salt=rid();cfg.pin={salt,h:await pbk(a,salt)};saveCfg();toast('관리자 PIN을 저장했습니다.');
+  if(!await newPin('관리자 PIN 만들기'))return;
  }else{
-  if(cfg.pinLock>Date.now()){toast(`입력 오류가 반복되었습니다. ${Math.ceil((cfg.pinLock-Date.now())/1000)}초 뒤 다시 시도하세요.`,'bad');return}
-  const p=await pinPad('관리자 확인','PIN 6자리를 입력하세요');if(!p)return;
-  if(await pbk(p,cfg.pin.salt)!==cfg.pin.h){cfg.pinFail++;if(cfg.pinFail>=5){cfg.pinLock=Date.now()+60000;cfg.pinFail=0}saveCfg();toast('PIN이 맞지 않습니다.','bad');return}
-  cfg.pinFail=0;saveCfg();
+  if(pinLocked())return;
+  const L=cfg.pin.len||6;   // len 없는 예전 PIN은 6자리
+  const p=await pinPad('관리자 확인',`PIN ${L}자리를 입력해주세요`,L);if(!p)return;
+  if(!await checkPin(p))return;
  }
- setView('admin');maybeMonthReport();
+ pinOkUntil=Date.now()+PIN_PASS;
+ setView('admin');maybeMonthReport();if(!document.querySelector('.mbg'))dayClose();
+}
+/* 틀린 횟수는 맞힐 때까지 누적. 5번마다 잠금이 1분→5분→30분→2시간으로 길어짐 */
+const LOCK_MIN=[1,5,30,120];
+async function checkPin(p){
+ if(await pbk(p,cfg.pin.salt)===cfg.pin.h){cfg.pinFail=0;saveCfg();return true}
+ cfg.pinFail=(cfg.pinFail||0)+1;let m='';
+ if(cfg.pinFail%5===0){const min=LOCK_MIN[Math.min(cfg.pinFail/5-1,LOCK_MIN.length-1)];cfg.pinLock=Date.now()+min*60000;m=` ${min}분 동안 입력할 수 없습니다.`}
+ saveCfg();toast('PIN이 맞지 않습니다.'+m,'bad');return false;
+}
+function pinLocked(){if(cfg.pinLock>Date.now()){const s=Math.ceil((cfg.pinLock-Date.now())/1000);toast(`입력 오류가 반복되었습니다. ${s>=120?Math.ceil(s/60)+'분':s+'초'} 뒤 다시 시도해주세요.`,'bad');return true}return false}
+/* PIN 바꾸기: 지금 PIN을 먼저 확인 */
+async function changePin(){
+ if(pinLocked())return;
+ const L=cfg.pin.len||6,p=await pinPad('PIN 변경',`지금 PIN ${L}자리를 입력해주세요`,L);if(!p||!await checkPin(p))return;
+ await newPin('새 PIN');
+}
+async function newPin(title){
+ const a=await pinPad(title,`숫자 ${PIN_MIN}~${PIN_MAX}자리를 누르고 [확인]`);if(!a)return false;
+ const b=await pinPad(title,'한 번 더 입력해주세요',a.length);if(!b)return false;
+ if(a!==b){toast('두 PIN이 다릅니다. 다시 해 주세요.','bad');return false}
+ const salt=rid();cfg.pin={salt,h:await pbk(a,salt),len:a.length};saveCfg();toast(`관리자 PIN(${a.length}자리)을 저장했습니다.`);return true;
 }
 
 /* ───────── 등록 화면 (키오스크) ───────── */
@@ -618,9 +797,8 @@ let kstate='idle',pick=null,pickT=null,backT=null;
 function toIdle(){clearTimeout(backT);clearInterval(pickT);pick=null;kstate='idle';renderKiosk()}
 function renderKiosk(){
  if(kstate!=='idle')return;
- const t=dayStats(today());
- $('#kbox').innerHTML=`<div class="center"><div class="tapring">${ICON.card}</div><h1>카드를 찍어주세요</h1><p class="lead">업체 카드를 리더기에 대면 인원 선택 화면이 열립니다</p></div>
- <div class="kfoot"><span class="chip">${esc(mealOf(nowStr()))}</span><span>오늘 ${n0(t.n)}건 · ${n0(t.qty)}명</span></div>`;
+ $('#kbox').innerHTML=`<div class="center"><div class="tapring">${ICON.card}</div><h1>카드를 찍어주세요</h1></div>
+ <div class="kfoot"><span class="chip"><span class="mid">${esc(mealOf(nowStr()))}</span></span></div>`;
 }
 function kmsg(kind,title,sub,ms=3500){
  clearInterval(pickT);pick=null;kstate='msg';
@@ -632,7 +810,7 @@ let saverEl=null;
 function showSaver(){
  if(saverEl)return;
  saverEl=document.createElement('div');saverEl.className='saver';
- saverEl.innerHTML='<iframe src="'+(IS_APP?'saver.html':'보고/식사딸깍_진행보고.html')+'?kiosk=1" title="식사딸깍 소개 영상" tabindex="-1"></iframe><div class="hint">화면을 누르거나 카드를 찍어주세요</div>';
+ saverEl.innerHTML='<iframe src="'+(IS_APP?'saver.html':'보고/식사딸깍_사용법.html')+'?kiosk=1" title="식사딸깍 소개 영상" tabindex="-1"></iframe><div class="hint">화면을 누르거나 카드를 찍어주세요</div>';
  saverEl.addEventListener('click',()=>hideSaver(true));
  document.body.appendChild(saverEl);
 }
@@ -644,62 +822,95 @@ setInterval(()=>{
  if(saverEl||!cfg.saverOn||view!=='kiosk'||kstate!=='idle'||modalClose||document.hidden)return;
  if(Date.now()-lastAct>cfg.saverSec*1000)showSaver();
 },1000);
+let trialNext=false;   // [시험 찍기]: 저장하지 않는 연습 등록
 function onCard(raw){
  const code=String(raw).trim();if(!code)return;
+ const trial=trialNext;trialNext=false;
  if(saverEl)hideSaver(false);
  if(view!=='kiosk')return;
  if(modalClose){return}
- if(kstate==='pick'){toast('진행 중인 입력을 먼저 확인하거나 취소하세요.');return}
+ if(!booted){toast('준비 중입니다. 잠시 뒤 다시 찍어주세요.');return}
+ if(kstate==='pick'){
+  // 인원 고르는 중에 다른 카드: 앞사람은 [확인]을 안 눌렀으므로 10초가 지난 것과 같이 처리 (새 등록 1명 · 재선택은 이전 인원 그대로) → 이 카드를 이어서 처리 · 같은 카드면 무시
+  if(!pick){pendCard={code,trial};return}   // [확인] 직후 저장 중(0.1초 안팎)에 찍힌 카드: 버리지 않고 저장이 끝나면 이어서 처리 (뒷사람 식사 빠짐 방지)
+  if(pick.c.card===code)return;
+  Promise.resolve(autoPick()).then(()=>{if(kstate!=='pick'||!pick){trialNext=trial;onCard(code)}});return}
  if(kstate!=='idle')toIdle();
  const c=companies.find(x=>x.card===code);
- if(!c){kmsg('bad','등록되지 않은 카드입니다','관리자에게 카드 연결을 요청하세요');speak('등록되지 않은 카드입니다');return}
- if(!c.active){kmsg('bad',`${c.name} · 사용 중지된 업체입니다`,'관리자에게 문의하세요');speak('사용 중지된 업체입니다');return}
- const recent=records().find(r=>r.cid===c.id&&r.status!=='취소'&&!r.sample&&Date.now()-parseTs(r.ts)<60000);
+ if(!c){kmsg('bad','등록되지 않은 카드입니다','관리자에게 카드 연결을 요청해주세요');speak('등록되지 않은 카드입니다');return}
+ if(!c.active){kmsg('bad',`${c.name} · 사용 중지된 업체입니다`,'관리자에게 문의해주세요');speak('사용 중지된 업체입니다');return}
+ const recent=trial?null:recentReg(c.id);
+ if(recent&&c.solo){kmsg('warn',`${c.name} · 방금 등록되었습니다`,`${recent.ts.slice(11,19)} · ${n0(recent.qty)}명 · 다시 찍지 않아도 됩니다`,3500);speak('방금 등록되었습니다');return}   // 1인 전용: 모달 없이 안내만, 추가 안 함
  if(recent)return retag(c,recent);
- startPick(c,'new');
+ if(c.solo)return soloReg(c,trial);
+ startPick(c,'new',null,trial);
 }
+/* 1분 안에 같은 업체 카드 찾기: 전체 기록을 다시 만들지 않고 최근 2분 기록만 훑음 (기록이 1년치여도 빠름)
+   시계가 뒤로 간 경우(차이가 음수)는 1분 안으로 보지 않음 · 취소된 건 제외 · 수정된 건은 수정 인원 */
+function recentReg(cid){
+ const now=Date.now(),ev=[];
+ const tail=list=>{for(let i=list.length-1;i>=0;i--){if(now-parseTs(list[i].ts)>120000)break;ev.push(list[i])}};
+ tail(own);remote.forEach(v=>tail(v.events));gsRemote.forEach(v=>tail(v.events));
+ const regs=new Map();for(const e of ev)if(e.kind==='reg'&&e.cid===cid&&!regs.has(e.id))regs.set(e.id,{id:e.id,ts:e.ts,cid:e.cid,qty:e.qty,status:'유효'});
+ ev.filter(e=>e.kind!=='reg').sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0).forEach(e=>{const r=regs.get(e.ref);if(!r||r.status==='취소')return;if(e.kind==='fix'){r.qty=e.qty;r.status='수정'}else if(e.kind==='cancel')r.status='취소'});
+ return [...regs.values()].sort((a,b)=>a.ts<b.ts?1:-1).find(r=>{if(r.status==='취소')return false;const d=now-parseTs(r.ts);return d>=0&&d<60000});
+}
+/* 예전 앱·예전 시트가 보낸 업체 목록에는 solo 키가 없음 → 이 기기 값을 업체ID로 이어받아 1인 전용이 조용히 꺼지지 않게 */
+function keepSolo(list){const was=new Map(companies.map(c=>[c.id,!!c.solo]));return list.map(c=>c&&typeof c==='object'&&!('solo' in c)?Object.assign({},c,{solo:!!was.get(c.id)}):c)}
+/* 1인 전용(개인카드): 인원 화면·대기 없이 찍자마자 1명 등록 */
+function soloReg(c,trial){clearTimeout(backT);clearInterval(pickT);pick={c,mode:'new',ref:null,sel:1,until:0,trial:!!trial};kstate='pick';confirmPick()}
+const pickReset=()=>{if(pick)pick.until=Date.now()+PICK_SEC*1000};   // 누름·넘김·밀기 → 10초 다시
 function retag(c,r){
- const MSG='실수로 인원을 오입력 하셨다면 재선택 부탁드립니다.';
+ const MSG='인원을 잘못 누르셨다면 [재선택], 다른 일행이면 [새로 등록]을 눌러주세요.';
  let auto;
  modal({cls:'kio',title:`${esc(c.name)} · 1분 안에 다시 찍으셨습니다`,
-  body:`<div class="msg">${MSG}</div><p class="sub" style="font-size:19px;margin:0">방금 등록 · ${esc(r.ts.slice(11,19))} · <b style="color:var(--ink)">${r.qty}명</b></p>`,
-  buttons:[{label:'닫기'},{label:'재선택',cls:'pri',act:()=>{setTimeout(()=>startPick(c,'fix',r),0)}}],
+  body:`<div class="msg">${MSG}</div><p class="sub" style="font-size:19px;margin:0">방금 등록 · ${esc(r.ts.slice(11,19))} · <b style="color:var(--ink)">${n0(r.qty)}명</b></p>`,
+  buttons:[{label:'닫기'},{label:'새로 등록',act:()=>{setTimeout(()=>startPick(c,'new'),0)}},{label:'재선택',cls:'pri',act:()=>{setTimeout(()=>startPick(c,'fix',r),0)}}],
   onOpen:()=>{auto=setTimeout(closeModal,30000)},onClose:()=>clearTimeout(auto)});
  speak(MSG);
 }
-function startPick(c,mode,ref){
+function startPick(c,mode,ref,trial){
  clearTimeout(backT);
  const prev=ref?ref.qty:null;
- pick={c,mode,ref,sel:null,left:30};kstate='pick';
- const pages=[0,1,2].map(p=>`<div class="page">${[1,2,3,4,5].map(i=>{const n=p*5+i;return `<button class="num" data-n="${n}">${n}<small>명</small>${n===prev?'<em class="was">이전</em>':''}</button>`}).join('')}</div>`).join('');
+ pick={c,mode,ref,sel:null,until:Date.now()+PICK_SEC*1000,trial:!!trial};kstate='pick';
+ const pages=Array.from({length:NPG},(_,p)=>`<div class="page">${Array.from({length:PER},(_,k)=>{const n=p*PER+k+1;return `<button class="num" data-n="${n}"><b class="nv mid">${n}</b><small>명</small>${n===prev?'<em class="was">이전</em>':''}</button>`}).join('')}</div>`).join('');
  $('#kbox').innerHTML=`<div class="timer" id="ptimer" style="width:100%"></div>
  <div class="pick">
-  <div class="phead"><div><div class="sub">${mode==='fix'?'인원 재선택':esc(mealOf(nowStr()))+' · '+nowStr().slice(11,16)}</div>
+  <div class="phead"><div><div class="sub">${trial?'<b style="color:var(--warn)">시험 · 저장하지 않습니다</b> · ':''}${mode==='fix'?'인원 재선택':esc(mealOf(nowStr()))+' · '+nowStr().slice(11,16)}</div>
    <h2>${esc(c.name)} ${mode==='fix'?`· 이전 ${prev}명`:'확인되었습니다'}</h2></div>
-   <div class="sub hint">인원을 누르세요 · 옆으로 밀면 6명 이상</div></div>
+   <div class="sub hint">인원을 눌러주세요 · 옆으로 밀면 ${PER+1}명 이상</div></div>
+  <div class="pwarn" id="pwarn" role="status"><span>${mode==='fix'?`${PICK_SEC}초 안에 [확인]을 누르지 않으면 <b>이전 ${prev}명 그대로</b>입니다`:`${PICK_SEC}초 안에 [확인]을 누르지 않으면 <b>1명</b>으로 등록됩니다`}</span><span class="left" id="pleft">${PICK_SEC}</span></div>
   <div class="pagerwrap"><button class="arrow" data-go="-1" aria-label="이전 인원">‹</button><div class="pager" id="pager">${pages}</div><button class="arrow" data-go="1" aria-label="다음 인원">›</button></div>
-  <div class="dots">${['1–5','6–10','11–15'].map((l,i)=>`<button class="dot${i?'':' on'}" data-p="${i}">${l}명</button>`).join('')}</div>
-  <div class="pickbar"><div class="sel" id="psel">인원을 선택하세요</div><button class="btn big" id="pcancel">취소</button><button class="btn pri big" id="pok" disabled>확인</button></div>
+  <div class="dots">${Array.from({length:NPG},(_,i)=>`<button class="dot${i?'':' on'}" data-p="${i}">${i*PER+1}–${Math.min(MAXQ,i*PER+PER)}명</button>`).join('')}</div>
+  <div class="pickbar"><div class="sel" id="psel">${mode==='fix'?'인원을 선택해주세요':'인원을 누르고 [확인]'}</div><button class="btn big" id="pcancel">취소</button><button class="btn pri big" id="pok" disabled>확인</button></div>
  </div>`;
  const pager=$('#pager');
  bindPager(pager);
- $('#kbox').querySelectorAll('.num').forEach(b=>b.onclick=()=>{pick.sel=+b.dataset.n;pick.left=30;
+ $('#kbox').querySelectorAll('.num').forEach(b=>b.onclick=()=>{pick.sel=+b.dataset.n;pickReset();
   $('#kbox').querySelectorAll('.num').forEach(x=>x.classList.toggle('on',x===b));
-  $('#psel').innerHTML=`선택 <b>${pick.sel}명</b>`;$('#pok').disabled=false});
+  $('#psel').innerHTML=`선택 <b>${pick.sel}명</b> → [확인]`;$('#pok').disabled=false;
+  if(mode==='new'&&pick.sel>1){const w=$('#pwarn span');if(w)w.innerHTML=`<b>${pick.sel}명</b>으로 하려면 꼭 [확인]을 눌러주세요 · 안 누르면 <b>1명</b>으로 등록됩니다`}});
  $('#kbox').querySelectorAll('.dot').forEach(b=>b.onclick=()=>goPage(+b.dataset.p));
  $('#kbox').querySelectorAll('.arrow').forEach(b=>b.onclick=()=>goPage(curPage()+ +b.dataset.go));
  $('#pcancel').onclick=()=>{toIdle()};
- $('#pok').onclick=confirmPick;
+ $('#pok').onclick=e=>{e.stopPropagation();confirmPick()};   // 누른 손길이 바로 다음 안내 화면을 닫지 않게
  updateArrows(0);
- if(prev&&prev>5)setTimeout(()=>goPage(Math.ceil(prev/5)-1,true),30);
+ if(prev&&prev>PER)setTimeout(()=>goPage(Math.ceil(prev/PER)-1,true),30);
  speak(mode==='fix'?'인원을 다시 선택해 주세요':who(c.name)+'확인되었습니다');
  clearInterval(pickT);
- pickT=setInterval(()=>{if(!pick)return clearInterval(pickT);pick.left--;const t=$('#ptimer');if(t)t.style.width=(pick.left/30*100)+'%';
-  if(pick.left<=0){kmsg('warn','시간이 지나 입력이 취소되었습니다','다시 카드를 찍어 주세요');speak('입력이 취소되었습니다')}},1000);
+ // 남은 시간은 마감 시각(until)으로 계산 → 화면이 꺼졌다 켜져 타이머가 밀려도 10초가 지났으면 바로 자동 등록 (시각은 등록하는 지금)
+ pickT=setInterval(()=>{if(!pick)return clearInterval(pickT);const left=Math.max(0,pick.until-Date.now()),t=$('#ptimer'),pl=$('#pleft');if(t)t.style.width=(left/(PICK_SEC*1000)*100)+'%';if(pl)pl.textContent=Math.ceil(left/1000);
+  if(left<=0)autoPick()},500);
+}
+/* 10초 동안 [확인]·[취소]를 안 누르면: 숫자를 골랐어도 무조건 1명으로 자동 등록 (사용자 결정). 재선택은 이전 인원 그대로 */
+function autoPick(){
+ const p=pick;if(!p)return;
+ if(p.mode==='fix'){pick=null;clearInterval(pickT);kmsg('warn',`${p.c.name} · ${p.ref.qty}명 그대로입니다`,'시간이 지나 이전 인원을 유지했습니다',3500);speak('이전 인원 그대로입니다');return}
+ p.sel=1;p.auto=true;return confirmPick();
 }
 const curPage=()=>{const p=$('#pager');return p?Math.round(p.scrollLeft/p.clientWidth):0};
-function goPage(p,instant){const el=$('#pager');if(!el)return;p=Math.max(0,Math.min(2,p));el.scrollTo({left:p*el.clientWidth,behavior:instant?'auto':'smooth'});if(pick)pick.left=30;updateArrows(p)}
-function updateArrows(p){document.querySelectorAll('.dot').forEach((d,i)=>d.classList.toggle('on',i===p));const a=document.querySelectorAll('.arrow');if(a.length){a[0].disabled=p===0;a[1].disabled=p===2}}
+function goPage(p,instant){const el=$('#pager');if(!el)return;p=Math.max(0,Math.min(NPG-1,p));el.scrollTo({left:p*el.clientWidth,behavior:instant?'auto':'smooth'});pickReset();updateArrows(p)}
+function updateArrows(p){document.querySelectorAll('.dot').forEach((d,i)=>d.classList.toggle('on',i===p));const a=document.querySelectorAll('.arrow');if(a.length){a[0].disabled=p===0;a[1].disabled=p===NPG-1}}
 function bindPager(el){
  let down=null,moved=false;
  el.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button!==0)return;down={x:e.clientX,s:el.scrollLeft};moved=false;el.style.scrollSnapType='none'});
@@ -707,23 +918,29 @@ function bindPager(el){
  const up=e=>{if(!down)return;const dx=e.clientX-down.x,w=el.clientWidth;let p=Math.round(down.s/w);if(dx<-w*.12)p++;else if(dx>w*.12)p--;down=null;el.style.scrollSnapType='';goPage(p)};
  window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);
  el.addEventListener('click',e=>{if(moved){e.stopPropagation();e.preventDefault();moved=false}},true);
- let st;el.addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>{updateArrows(curPage());if(pick)pick.left=30},80)},{passive:true});
+ let st;el.addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>{updateArrows(curPage());pickReset()},80)},{passive:true});
 }
-async function confirmPick(){
+let pendCard=null;
+async function confirmPick(){try{return await confirmPick0()}finally{const p=pendCard;pendCard=null;if(p)setTimeout(()=>{trialNext=p.trial;onCard(p.code)},0)}}   // 성공·실패 모두 끝난 뒤 기다리던 카드 처리
+async function confirmPick0(){
  if(!pick||!pick.sel)return;
  const p=pick;pick=null;clearInterval(pickT);
  if(p.mode==='fix'&&p.sel===p.ref.qty){kmsg('warn',`${p.c.name} · ${p.sel}명 그대로입니다`,'인원 변경이 없습니다',3000);return}
+ if(p.trial){kmsg('warn',`시험 · ${p.c.name} · ${p.sel}명`,'시험이라 저장하지 않았습니다 (청구에 들어가지 않음)',4500);speak(`${who(p.c.name)}${p.sel}명 확인되었습니다`);return}
+ const guard=setTimeout(()=>{if(kstate==='pick'&&!pick){kmsg('bad','저장이 늦어지고 있습니다','다시 찍지 말고 관리자에게 알려 주세요',8000)}},10000);   // 저장이 멈춰도 다음 카드가 계속 막히지 않게
  try{
-  if(p.mode==='new')await addEvent({kind:'reg',cid:p.c.id,name:p.c.name,qty:p.sel});
+  if(p.mode==='new')await addEvent(Object.assign({kind:'reg',cid:p.c.id,name:p.c.name,qty:p.sel},p.auto?{reason:`${PICK_SEC}초 자동`,by:'자동'}:p.c.solo?{by:'1인 전용'}:{}));
   else await addEvent({kind:'fix',ref:p.ref.id,cid:p.c.id,qty:p.sel,reason:'1분 내 재선택',by:'현장'});
- }catch(err){kmsg('bad','저장하지 못했습니다','관리자에게 알려 주세요 · '+err.message,8000);speak('저장하지 못했습니다. 관리자에게 알려 주세요');return}
+ }catch(err){clearTimeout(guard);kmsg('bad','저장하지 못했습니다','관리자에게 알려 주세요 · '+err.message,8000);speak('저장하지 못했습니다. 관리자에게 알려 주세요');return}
+ clearTimeout(guard);
+ if(kstate!=='pick')return toast(`${p.c.name} · ${p.sel}명 저장되었습니다 (늦게 완료)`);   // 안전 타이머가 이미 화면을 넘긴 경우: 다른 사람 화면을 덮지 않음
  autoBackup();
  const m=(monthStats(curMonth()).get(p.c.id)||{qty:0}).qty;
  const fixed=p.mode==='fix';
  kstate='done';
- $('#kbox').innerHTML=`<div class="center"><div class="check">${ICON.check}</div><h1>${esc(p.c.name)} · ${p.sel}명</h1><p class="lead">${fixed?'수정되었습니다':'확인되었습니다'}</p>
+ $('#kbox').innerHTML=`<div class="center"><div class="check">${ICON.check}</div><h1>${esc(p.c.name)} · ${p.sel}명</h1><p class="lead">${fixed?'수정되었습니다':p.auto?'자동으로 등록되었습니다':'확인되었습니다'}</p>
   ${cfg.showMonth?`<p class="month">이번 달 ${esc(p.c.name)} 누적 <b>${n0(m)}명</b></p>`:''}</div>`;
- speak(fixed?`${who(p.c.name)}${p.sel}명으로 수정되었습니다`:`${who(p.c.name)}${p.sel}명 확인되었습니다`);
+ speak(fixed?`${who(p.c.name)}${p.sel}명으로 수정되었습니다`:`${who(p.c.name)}${p.sel}명 ${p.auto?'자동으로 등록되었습니다':'확인되었습니다'}`);
  clearTimeout(backT);backT=setTimeout(toIdle,4500);
  $('#kbox').onclick=()=>{if(kstate==='done'||kstate==='msg')toIdle()};
 }
@@ -747,9 +964,9 @@ function renderAdmin(){
  ({month:bindMonth,log:bindLog,co:bindCo,set:bindSet})[atab](a);
  window.scrollTo(0,y);
 }
-function monthsAvail(){const s=new Set([curMonth()]);records().forEach(r=>s.add(r.ts.slice(0,7)));return [...s].sort().reverse()}
-function monthRows(m){
- const st=monthStats(m),pv=monthStats(prevMonthOf(m),m===curMonth()?Number(today().slice(8)):0);
+function monthsAvail(){const s=new Set([curMonth()]);records().forEach(r=>s.add(r.ts.slice(0,7)));if(gsOn())Object.keys(gsMon.m).forEach(m=>s.add(m));return [...s].sort().reverse()}
+function monthRows(m,real){
+ const st=monthStats(m,0,real),pv=monthStats(prevMonthOf(m),m===curMonth()?Number(today().slice(8)):0);
  const ids=new Set([...companies.map(c=>c.id),...st.keys()]);
  return [...ids].map(id=>{const s=st.get(id)||{n:0,qty:0};return{id,name:cname(id,s.name),n:s.n,qty:s.qty,prev:(pv.get(id)||{qty:0}).qty}}).sort((a,b)=>b.qty-a.qty||a.name.localeCompare(b.name,'ko',{numeric:true}));
 }
@@ -757,17 +974,19 @@ function diffCell(now,prev){if(!prev)return now?'<span class="tag s">신규</spa
 function adminMonth(){
  const months=monthsAvail();if(!selMonth||!months.includes(selMonth))selMonth=curMonth();
  const rows=monthRows(selMonth),tot=rows.reduce((a,r)=>a+r.qty,0),cnt=rows.reduce((a,r)=>a+r.n,0),ptot=rows.reduce((a,r)=>a+r.prev,0),used=rows.filter(r=>r.qty).length,max=Math.max(1,...rows.map(r=>r.qty));
+ const realRows=monthRows(selMonth,true),realTot=realRows.reduce((a,r)=>a+r.qty,0);   // 청구는 시험 데이터 제외
  const isCur=selMonth===curMonth();
  const six=[];let m=selMonth;for(let i=0;i<6;i++){six.unshift(m);m=prevMonthOf(m)}
  const mat=six.map(mm=>monthStats(mm));
  return `<div class="row sp" style="margin-bottom:14px"><div class="row"><select id="mSel">${months.map(x=>`<option value="${x}"${x===selMonth?' selected':''}>${monthLabel(x)}</option>`).join('')}</select>
-  ${isCur?`<span class="tag w">진행 중 · ${Number(today().slice(8))}일 기준</span>`:''}${cfg.sampleOn?'<span class="tag s">시험 데이터 포함</span>':''}</div>
+  ${isCur?`<span class="tag w">진행 중 · ${Number(today().slice(8))}일 기준</span>`:''}${cfg.sampleOn?'<span class="tag s">시험 데이터 포함</span>':''}${sheetMonth(selMonth)?'<span class="tag s">시트 월별 기준 (모든 기기)</span>'+(gsUnsent()?`<span class="tag w">시트로 못 보낸 기록 ${n0(gsUnsent())}건은 보낸 뒤 반영</span>`:''):gsOn()&&selMonth<prevMonthOf(curMonth())?'<span class="tag w">이 기기 기록만 · 시트 연결 뒤 모든 기기 기준으로 바뀜</span>':''}</div>
   <div class="row"><button class="btn" id="mReport">월간 보고 보기</button><button class="btn pri" id="mCsv">CSV 저장</button></div></div>
  <div class="kpis">
   <div class="kpi"><span>총 식사 인원</span><b>${n0(tot)}명</b><small>${monthLabel(selMonth)}</small></div>
   <div class="kpi"><span>등록 건수</span><b>${n0(cnt)}건</b><small>건당 평균 ${cnt?(tot/cnt).toFixed(1):0}명</small></div>
   <div class="kpi"><span>전월 대비</span><b>${ptot?((tot-ptot)>=0?'+':'')+n0(tot-ptot)+'명':'—'}</b><small>${monthLabel(prevMonthOf(selMonth))}${isCur?` 같은 기간(1~${Number(today().slice(8))}일)`:''} ${n0(ptot)}명</small></div>
   <div class="kpi"><span>이용 업체</span><b>${used}곳</b><small>등록 업체 ${companies.length}곳</small></div>
+  <div class="kpi"><span>청구 금액 (부가세 포함)</span><b>${won(money(realTot).t)}</b><small>공급가 ${won(money(realTot).s)} + 부가세 ${won(money(realTot).v)}${cfg.sampleOn?' · 시험 데이터 제외':''}</small></div>
  </div>
  <div class="panel"><h3>${monthLabel(selMonth)} 업체별 사용량</h3><p class="desc">취소 건은 빼고, 1분 내 재선택·관리자 수정은 고친 인원으로 셉니다.</p>
  <div class="tw"><table><thead><tr><th>순위</th><th>업체</th><th class="r">등록 건수</th><th class="r">인원</th><th>비중</th><th class="r">${isCur?'전월 같은 기간':'전월'}</th><th class="r">증감</th></tr></thead><tbody>
@@ -775,6 +994,8 @@ function adminMonth(){
   <td><div class="row" style="flex-wrap:nowrap"><div class="bartrack" style="flex:1"><div class="bar" style="width:${r.qty/max*100}%"></div></div><span class="sub" style="width:42px;text-align:right">${tot?Math.round(r.qty/tot*100):0}%</span></div></td>
   <td class="r">${n0(r.prev)}</td><td class="r">${diffCell(r.qty,r.prev)}</td></tr>`).join('')}
  <tr class="tot"><td></td><td>합계</td><td class="r">${n0(cnt)}</td><td class="r">${n0(tot)}</td><td></td><td class="r">${n0(ptot)}</td><td class="r">${ptot?diffCell(tot,ptot):''}</td></tr></tbody></table></div></div>
+ <div class="panel"><h3>${monthLabel(selMonth)} 업체별 청구 금액</h3><p class="desc">단가 ${won(PRICE)} × 인원, 부가세 10% 별도. 취소 건은 빠지고 수정은 고친 인원으로 계산합니다. 시험 데이터는 금액에 넣지 않습니다.</p>${billTable(realRows)}</div>
+ <div class="panel"><h3>${monthLabel(selMonth)} 식사 시간대별 인원</h3><p class="desc">시간대는 설정 → 식사 시간대 기준입니다.${sheetMonth(selMonth)?' <b>이 달은 이 기기에 남은 기록만 셉니다</b> (모든 기기 기록은 시트 확정_'+selMonth+' 탭).':''}</p>${mealTable(selMonth,true)}</div>
  <div class="panel"><h3>최근 6개월 업체별 인원</h3><p class="desc">${monthLabel(six[0])} ~ ${monthLabel(six[5])}</p>
  <div class="tw"><table><thead><tr><th>업체</th>${six.map(x=>`<th class="r">${Number(x.slice(5))}월</th>`).join('')}</tr></thead><tbody>
  ${rows.map(r=>`<tr><td>${esc(r.name)}</td>${mat.map(s=>`<td class="r">${s.get(r.id)?n0(s.get(r.id).qty):'<span class="sub">—</span>'}</td>`).join('')}</tr>`).join('')}
@@ -783,7 +1004,7 @@ function adminMonth(){
 function bindMonth(a){
  a.querySelector('#mSel').onchange=e=>{selMonth=e.target.value;renderAdmin()};
  a.querySelector('#mReport').onclick=()=>showMonthReport(selMonth,false);
- a.querySelector('#mCsv').onclick=()=>{const rows=monthRows(selMonth);csv(`식사사용량_${selMonth}.csv`,[['업체','등록 건수','인원','전월 인원'],...rows.map(r=>[r.name,r.n,r.qty,r.prev]),['합계',rows.reduce((a,r)=>a+r.n,0),rows.reduce((a,r)=>a+r.qty,0),rows.reduce((a,r)=>a+r.prev,0)]])};
+ a.querySelector('#mCsv').onclick=()=>{const rows=monthRows(selMonth);{const real=monthRows(selMonth,true),q=real.reduce((a,r)=>a+r.qty,0),T=money(q);if(cfg.sampleOn&&!confirm('시험 데이터 보이기가 켜져 있습니다. 인원 열에는 시험 데이터가 섞이고, 금액 열은 실제 기록만 계산합니다. 그래도 저장할까요?'))return;csv(`식사사용량_${selMonth}${cfg.sampleOn?'_시험포함':''}.csv`,[['업체','등록 건수','인원','전월 인원','실제 인원(청구 기준)','공급가액','부가세','청구 합계'],...rows.map(r=>{const rq=(real.find(x=>x.id===r.id)||{qty:0}).qty,x=money(rq);return [r.name,r.n,r.qty,r.prev,rq,x.s,x.v,x.t]}),['합계',rows.reduce((a,r)=>a+r.n,0),rows.reduce((a,r)=>a+r.qty,0),rows.reduce((a,r)=>a+r.prev,0),q,T.s,T.v,T.t]])}};
 }
 function maybeMonthReport(){const pm=prevMonthOf(curMonth());if(cfg.lastReport===pm||!monthStats(pm).size)return;showMonthReport(pm,true)}
 function showMonthReport(m,mark){
@@ -805,12 +1026,13 @@ function adminLog(){
  return `<div class="row sp" style="margin-bottom:14px"><div class="row"><input type="date" id="lDate" value="${logDate}">
   <select id="lCo"><option value="">전체 업체</option>${companies.map(c=>`<option value="${c.id}"${c.id===logCo?' selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
   <div class="row"><span class="sub">유효 ${n0(act.length)}건 · ${n0(act.reduce((a,r)=>a+r.qty,0))}명</span><button class="btn pri" id="lCsv">CSV 저장</button></div></div>
+ ${gsOn()&&logDate.slice(0,7)<prevMonthOf(curMonth())?`<p class="desc"><b>지난달보다 앞 날짜는 이 기기 기록만 보입니다.</b> 모든 기기 기록은 시트 확정_${logDate.slice(0,7)} 탭에서 보세요.</p>`:''}
  <div class="panel" style="padding:6px 8px"><div class="tw"><table><thead><tr><th>시각</th><th>업체</th><th>구분</th><th class="r">인원</th><th>상태</th><th>장치</th><th></th></tr></thead><tbody>
  ${list.length?list.map(r=>`<tr class="${r.status==='취소'?'x':''}"><td>${r.ts.slice(11,19)}</td><td>${esc(cname(r.cid,r.name))}</td><td>${esc(mealOf(r.ts))}</td>
-  <td class="r"><b>${r.qty}</b>${r.qty!==r.orig?` <span class="sub">(${r.orig}→${r.qty})</span>`:''}</td>
+  <td class="r"><b>${n0(r.qty)}</b>${r.qty!==r.orig?` <span class="sub">(${n0(r.orig)}→${n0(r.qty)})</span>`:''}</td>
   <td>${r.status==='취소'?'<span class="tag b">취소</span>':r.status==='수정'?`<span class="tag w" title="${esc(r.changes.map(c=>c.reason).join(', '))}">수정 · ${esc(r.changes[r.changes.length-1].reason)}</span>`:'<span class="tag">유효</span>'}${r.sample?' <span class="tag s">시험</span>':''}</td>
   <td class="sub">${esc(devName(r.dev))}</td>
-  <td>${r.status!=='취소'?`<button class="btn sm" data-ed="${r.id}">수정</button> <button class="btn sm badc" data-cx="${r.id}">취소</button>`:''}</td></tr>`).join(''):`<tr><td colspan="7" class="sub" style="text-align:center;padding:30px">이 날짜에 등록된 식사가 없습니다.</td></tr>`}
+  <td>${r.status!=='취소'?`<button class="btn sm" data-ed="${esc(r.id)}">수정</button> <button class="btn sm badc" data-cx="${esc(r.id)}">취소</button>`:''}</td></tr>`).join(''):`<tr><td colspan="7" class="sub" style="text-align:center;padding:30px">이 날짜에 등록된 식사가 없습니다.</td></tr>`}
  </tbody></table></div></div>`;
 }
 function bindLog(a){
@@ -822,25 +1044,27 @@ function bindLog(a){
 }
 function editRecord(id,cancel){
  const r=records().find(x=>x.id===id);if(!r)return;let sel=r.qty;
- modal({title:`${esc(cname(r.cid,r.name))} · ${r.ts.slice(5,16)} · ${r.qty}명 ${cancel?'취소':'수정'}`,
-  body:`${cancel?'<p class="sub" style="margin:0 0 10px">취소한 건은 합계에서 빠지고, 기록은 지워지지 않고 남습니다.</p>':`<div class="numgrid">${Array.from({length:MAXQ},(_,i)=>`<button data-n="${i+1}" class="${i+1===sel?'on':''}">${i+1}</button>`).join('')}</div>`}
+ modal({title:`${esc(cname(r.cid,r.name))} · ${esc(r.ts.slice(5,16))} · ${n0(r.qty)}명 ${cancel?'취소':'수정'}`,
+  body:`${r.ts.slice(0,7)<curMonth()?'<p style="margin:0 0 10px;padding:8px 10px;border-radius:8px;background:#fff4e0;border:2px solid var(--warn);font-weight:700">이미 지난 달 기록입니다. 고치면 그달 청구 금액이 바뀝니다.</p>':''}${cancel?'<p class="sub" style="margin:0 0 10px">취소한 건은 합계에서 빠지고, 기록은 지워지지 않고 남습니다.</p>':`<div class="numgrid">${Array.from({length:MAXQ},(_,i)=>`<button data-n="${i+1}" class="${i+1===sel?'on':''}"><i class="mid">${i+1}</i></button>`).join('')}</div>`}
   <label class="sub" style="font-size:13px">사유 (필수)</label><input type="text" id="eReason" style="width:100%;margin-top:4px" maxlength="60" placeholder="${cancel?'예: 중복 태그':'예: 업체 요청으로 인원 정정'}">`,
   onOpen:bg=>{bg.querySelectorAll('.numgrid button').forEach(b=>b.onclick=()=>{sel=+b.dataset.n;bg.querySelectorAll('.numgrid button').forEach(x=>x.classList.toggle('on',x===b))});bg.querySelector('#eReason').focus()},
   buttons:[{label:'닫기'},{label:cancel?'취소 처리':'수정 저장',cls:'pri',act:async bg=>{
-   const reason=bg.querySelector('#eReason').value.trim();if(!reason){toast('사유를 입력하세요.','bad');return false}
+   const reason=bg.querySelector('#eReason').value.trim();if(!reason){toast('사유를 입력해주세요.','bad');return false}
    if(!cancel&&sel===r.qty){toast('인원이 같습니다.','bad');return false}
+   if(r.ts.slice(0,7)<curMonth()&&!confirm(`이미 지난 달 기록입니다. 청구 금액이 바뀝니다.\n\n${monthLabel(r.ts.slice(0,7))} 청구에서 ${cancel?`${n0(r.qty)}명이 빠집니다`:`${n0(r.qty)}명 → ${n0(sel)}명으로 바뀝니다`} (${won(money(cancel?r.qty:Math.abs(sel-r.qty)).t)} ${cancel||sel<r.qty?'감소':'증가'}, 부가세 포함).\n이미 청구서를 보냈다면 업체에 다시 알려야 합니다. 그래도 할까요?`))return false;
    await addEvent(cancel?{kind:'cancel',ref:r.id,cid:r.cid,reason,by:'관리자'}:{kind:'fix',ref:r.id,cid:r.cid,qty:sel,reason,by:'관리자'});
    toast(cancel?'취소했습니다.':'수정했습니다.');
   }}]});
 }
 function adminCo(){
  draft=draft||JSON.parse(JSON.stringify(companies));
- return `<div class="panel"><div class="row sp"><div><h3>업체와 카드 연결</h3><p class="desc" style="margin:0">카드번호 칸을 누르고 리더기에 카드를 대면 번호가 들어갑니다. 바꾼 뒤 꼭 [변경 저장]을 누르세요. 공유폴더가 연결되어 있으면 다른 PC에도 같이 바뀝니다.</p></div>
+ return `<div class="panel"><div class="row sp"><div><h3>업체와 카드 연결</h3><p class="desc" style="margin:0">카드번호 칸을 누르고 리더기에 카드를 대면 번호가 들어갑니다. 바꾼 뒤 꼭 [변경 저장]을 눌러주세요. 공유폴더가 연결되어 있으면 다른 PC에도 같이 바뀝니다.</p></div>
   <div class="row"><button class="btn" id="cAdd">업체 추가</button><button class="btn pri" id="cSave">변경 저장</button></div></div>
- <div class="tw" style="margin-top:12px"><table><thead><tr><th>#</th><th>업체명</th><th>카드번호</th><th>사용</th><th></th></tr></thead><tbody>
+ <div class="tw" style="margin-top:12px"><table><thead><tr><th>#</th><th>업체명</th><th>카드번호</th><th>사용</th><th title="켜면 찍자마자 1명으로 바로 등록 (인원 화면 없음)">1인 전용<br><small class="sub">개인카드</small></th><th></th></tr></thead><tbody>
  ${draft.map((c,i)=>`<tr><td class="sub">${i+1}</td><td><input type="text" data-f="name" data-i="${i}" value="${esc(c.name)}" maxlength="30"></td>
   <td><input type="text" class="card" data-f="card" data-i="${i}" value="${esc(c.card)}" maxlength="40" autocomplete="off"></td>
   <td><label class="sw"><input type="checkbox" data-f="active" data-i="${i}"${c.active?' checked':''}><span></span></label></td>
+  <td><label class="sw"><input type="checkbox" data-f="solo" data-i="${i}"${c.solo?' checked':''}><span></span></label></td>
   <td><button class="btn sm" data-tap="${i}">카드 찍기</button> <button class="btn sm" data-try="${i}">시험 찍기</button></td></tr>`).join('')}
  </tbody></table></div></div>`;
 }
@@ -848,13 +1072,13 @@ function bindCo(a){
  a.querySelectorAll('[data-f]').forEach(el=>{
   const upd=()=>{const c=draft[+el.dataset.i];c[el.dataset.f]=el.type==='checkbox'?el.checked:el.value.trim()};
   el.addEventListener(el.type==='checkbox'?'change':'input',upd);
-  if(el.classList.contains('card'))el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();upd();el.blur();toast(`카드번호 ${el.value} 입력됨 · [변경 저장]을 누르세요`)}});
+  if(el.classList.contains('card'))el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();upd();el.blur();toast(`카드번호 ${el.value} 입력됨 · [변경 저장]을 눌러주세요`)}});
  });
- a.querySelectorAll('[data-tap]').forEach(b=>b.onclick=()=>{const el=a.querySelector(`input.card[data-i="${b.dataset.tap}"]`);el.value='';el.focus();toast('리더기에 카드를 대세요')});
+ a.querySelectorAll('[data-tap]').forEach(b=>b.onclick=()=>{const el=a.querySelector(`input.card[data-i="${b.dataset.tap}"]`);el.value='';el.focus();toast('리더기에 카드를 대주세요')});
  a.querySelectorAll('[data-try]').forEach(b=>b.onclick=()=>{
   const d=draft[+b.dataset.try],c=companies.find(x=>x.id===d.id);
-  if(!c||c.card!==d.card||c.name!==d.name){toast('먼저 [변경 저장]을 누르세요.','bad');return}
-  setView('kiosk');onCard(c.card);
+  if(!c||c.card!==d.card||c.name!==d.name){toast('먼저 [변경 저장]을 눌러주세요.','bad');return}
+  setView('kiosk');trialNext=true;onCard(c.card);
  });
  a.querySelector('#cAdd').onclick=()=>{draft.push({id:'c'+Date.now().toString(36),name:'',card:'',active:true});const d=draft;renderAdmin();draft=d};
  a.querySelector('#cSave').onclick=()=>{
@@ -884,24 +1108,92 @@ function autoBackup(){if(cfg.backupOn!==false&&own.length&&cfg.lastBackup!==toda
 async function restoreBackup(file){
  let d;try{d=JSON.parse(await file.text())}catch(e){return toast('백업 파일을 읽지 못했습니다.','bad')}
  if(!d||d.app!=='식사딸깍'||d.kind!=='backup'||!Array.isArray(d.events))return toast('식사딸깍 백업 파일이 아닙니다.','bad');
+ if(!d.events.length)return toast('기록이 하나도 없는 백업 파일입니다. 되살릴 것이 없습니다.','bad');
  if(!await verifyChain(d.events)||d.events.length!==d.n)return toast('백업 파일이 바뀐 흔적이 있어 불러오지 않았습니다.','bad');
  const same=d.device===cfg.deviceId;
- if(own.length&&!(same&&d.n>cfg.n&&own.every((e,i)=>d.events.find(x=>x.n===e.n)?.h===e.h)))
+ const bh=new Map(d.events.map(x=>[x.n,x.h]));   // 번호→해시 (기록이 많아도 빠르게)
+ if(own.length&&!(same&&d.n>cfg.n&&own.every(e=>bh.get(e.n)===e.h)))
   return toast(same?'이 기기 기록이 백업보다 같거나 많습니다. 불러올 필요가 없습니다.':'이 기기에 이미 기록이 있어 다른 기기 백업을 덮어쓰지 않습니다.','bad');
- if(!confirm(`"${d.name}" 기록 ${n0(d.n)}건 (${d.saved} 저장)을 이 기기로 되살릴까요?`))return;
- own=d.events;ls.set('events',own);
- Object.assign(cfg,{deviceId:d.device,deviceName:d.name,n:d.n,lastH:d.lastH,gsAck:0});
- if(d.companiesUpdated>cfg.companiesUpdated&&Array.isArray(d.companies)){companies=d.companies;cfg.companiesUpdated=d.companiesUpdated;ls.set('companies',companies)}
+ if(!confirm(`"${d.name}" 기록 ${n0(d.n)}건 (${d.saved} 저장)을 이 기기로 되살릴까요?`+(gsOn()?'':'\n\n구글 시트를 쓰고 있었다면 [취소]를 누르고, 설정에서 시트 주소를 먼저 넣은 뒤 되살려주세요. (시트에 있는 뒤쪽 기록까지 함께 되살아납니다)')))return;
+ const ev=[...d.events].sort((a,b)=>a.n-b.n);
+ const job=q.then(()=>evReplace(ev,evLast()));q=job.catch(()=>{});   // 등록과 겹치지 않게 같은 줄에서, 한 트랜잭션으로
+ try{await job}catch(e){if(e.order)dupWin();return toast('기기 저장소에 되살리지 못했습니다. 기존 기록은 그대로입니다.','bad')}
+ own=ev;
+ // 시트에 이 기기 기록이 더 있을 수 있으므로, 시트를 한 번 다 확인할 때까지 새 등록을 막음 (번호 겹침 방지)
+ Object.assign(cfg,{deviceId:d.device,deviceName:d.name,n:ev[ev.length-1].n,lastH:ev[ev.length-1].h,gsAck:0,gsHold:gsOn()});
+ if(d.companiesUpdated>cfg.companiesUpdated&&Array.isArray(d.companies)){companies=keepSolo(d.companies);cfg.companiesUpdated=d.companiesUpdated;ls.set('companies',companies)}
  saveCfg();$('#devChip').textContent=cfg.deviceName;_rec=null;ownWritten=-1;gsReset();await verifyAll();dirty();renderAdmin();gsSync();syncNow();
- toast(`기록 ${n0(d.n)}건을 되살렸습니다.`);
+ toast(`기록 ${n0(d.n)}건을 되살렸습니다.`+(gsOn()?' 시트 확인이 끝날 때까지(인터넷 필요) 새 등록은 잠시 막힙니다.':''));
+}
+/* 관리 → 설정: 기기 저장 공간 · 최근 30일 실제 하루 평균으로 '가득 찰 때까지' 예측 · 80% 넘으면 경고 · 지우지 말기(persist) 거부 경고 */
+async function fillSto(a){
+ const el=a.querySelector('#stoInfo');if(!el)return;
+ let u=0,q=0;try{const e=await navigator.storage.estimate();u=e.usage||0;q=e.quota||0}catch(x){}
+ const mb=b=>(b/1048576).toFixed(1)+'MB',pct=q?u/q*100:0;
+ const since=Date.now()-30*86400000,n30=own.filter(e=>parseTs(e.ts)>=since).length,days=Math.max(1,Math.min(30,own.length?Math.ceil((Date.now()-parseTs(own[0].ts))/86400000):1)),perDay=n30/days;
+ const per=own.length?u/own.length:330,leftDays=perDay>0&&q?(q*0.8-u)/(per*perDay):0;
+ el.innerHTML=(q?`사용 ${mb(u)} / ${mb(q)} (${pct.toFixed(1)}%)`:'브라우저가 크기를 알려주지 않습니다')
+  +` · 최근 하루 평균 ${perDay.toFixed(1)}건`+(leftDays>0?` · 80%까지 약 ${leftDays>730?n0(Math.floor(leftDays/365))+'년':n0(Math.floor(leftDays))+'일'}`:'')
+  +(pct>=80?' · <b style="color:var(--bad)">80%를 넘었습니다. 백업 후 관리자에게 알려주세요</b>':'')
+  +(persistOk===false?' · <b style="color:var(--warn)">브라우저가 \'지우지 않기\'를 허락하지 않았습니다. 앱으로 설치(홈 화면에 추가)하면 허락됩니다</b>':'');
 }
 function sw(k,label,desc){return `<div class="set"><div class="t"><b>${label}</b><span>${desc}</span></div><label class="sw"><input type="checkbox" data-k="${k}"${cfg[k]?' checked':''}><span></span></label></div>`}
+/* ───────── 정산 · 시간대 집계 · 하루 마감 (관리 화면 전용) ─────────
+   단가 4,000원 고정, 부가세 별도(10%). 4,000×10% = 400원으로 나누어떨어져 반올림 오차 없음 */
+const PRICE=4000,VAT_RATE=0.1;
+const won=n=>n0(n)+'원';
+function money(qty){const s=qty*PRICE,v=Math.round(s/10);/* 부가세 10%: 정수 나눗셈 (소수 곱셈 오차 없음) */return{s,v,t:s+v}}
+function mealSplit(prefix,real){   // prefix: 'YYYY-MM' 또는 'YYYY-MM-DD'
+ const m=new Map([...Object.keys(cfg.times),'정규시간 외'].map(k=>[k,{n:0,qty:0}]));
+ for(const r of records()){if(r.status==='취소'||real&&r.sample||!r.ts.startsWith(prefix))continue;const o=m.get(mealOf(r.ts));if(o){o.n++;o.qty+=r.qty}}
+ return m;
+}
+function mealTable(prefix,real){
+ const m=mealSplit(prefix,real),tot=[...m.values()].reduce((a,o)=>a+o.qty,0),cnt=[...m.values()].reduce((a,o)=>a+o.n,0);
+ return `<div class="tw"><table><thead><tr><th>시간대</th><th>시간</th><th class="r">등록 건수</th><th class="r">인원</th><th class="r">비중</th></tr></thead><tbody>
+ ${[...m].map(([k,o])=>`<tr><td>${esc(k)}</td><td class="sub">${cfg.times[k]?cfg.times[k].join(' ~ '):'그 밖의 시간'}</td><td class="r">${n0(o.n)}</td><td class="r"><b>${n0(o.qty)}</b></td><td class="r">${tot?Math.round(o.qty/tot*100):0}%</td></tr>`).join('')}
+ <tr class="tot"><td>합계</td><td></td><td class="r">${n0(cnt)}</td><td class="r">${n0(tot)}</td><td></td></tr></tbody></table></div>`;
+}
+function billTable(rows){
+ const used=rows.filter(r=>r.qty),q=used.reduce((a,r)=>a+r.qty,0),T=money(q);
+ return `<div class="tw"><table><thead><tr><th>업체</th><th class="r">인원</th><th class="r">공급가액</th><th class="r">부가세 (10%)</th><th class="r">청구 합계</th></tr></thead><tbody>
+ ${used.map(r=>{const x=money(r.qty);return `<tr><td>${esc(r.name)}</td><td class="r">${n0(r.qty)}</td><td class="r">${won(x.s)}</td><td class="r">${won(x.v)}</td><td class="r"><b>${won(x.t)}</b></td></tr>`}).join('')||'<tr><td colspan="5" class="sub">아직 등록이 없습니다.</td></tr>'}
+ <tr class="tot"><td>합계</td><td class="r">${n0(q)}</td><td class="r">${won(T.s)}</td><td class="r">${won(T.v)}</td><td class="r">${won(T.t)}</td></tr></tbody></table></div>`;
+}
+/* 하루 마감: 정한 시각이 지나 관리 화면을 열면 하루 한 번 오늘 합계를 띄움 */
+function dayClose(force){
+ const d=today();
+ if(!force&&(cfg.closeOn===false||cfg.lastClose===d||nowStr().slice(11,16)<(cfg.closeAt||'20:00')))return;
+ const st=monthStats(d,0,true),rows=[...st].map(([id,s])=>({name:cname(id,s.name),n:s.n,qty:s.qty})).sort((a,b)=>b.qty-a.qty);   // 시험 데이터 제외
+ const q=rows.reduce((a,r)=>a+r.qty,0);
+ // [지금 보기](force)는 '중간 합계'로만 보여 주고 마감 처리하지 않음. 마감은 [확인]을 눌렀을 때만 기록 (자동 잠금으로 닫혀도 다시 뜸)
+ modal({title:`${Number(d.slice(5,7))}월 ${Number(d.slice(8))}일 ${force?'중간 합계 ('+nowStr().slice(11,16)+' 기준)':'마감'} · 오늘 ${n0(q)}명`,cls:'wide',
+  body:`<p class="sub" style="margin:0 0 10px">취소 건은 빼고, 수정은 고친 인원으로 셉니다. 시험 데이터는 넣지 않습니다. 단가 ${won(PRICE)} (부가세 별도)</p>${mealTable(d,true)}<div style="height:12px"></div>${billTable(rows)}`,
+  buttons:[{label:'확인',cls:'pri',act:()=>{if(!force){cfg.lastClose=d;saveCfg()}}}]});
+}
+setInterval(()=>{if(view==='admin'&&!document.querySelector('.mbg'))dayClose()},60000);
+
+/* 화면 꺼짐 방지: 앱이 보이는 동안 태블릿 화면이 꺼지지 않게 (지원하는 브라우저만) */
+let wakeLk=null;
+let wakeP=null;   // 요청 중이면 다시 요청하지 않음
+async function keepAwake(){if(!('wakeLock' in navigator)||document.hidden||wakeLk||wakeP)return;try{wakeP=navigator.wakeLock.request('screen');wakeLk=await wakeP;wakeLk.addEventListener('release',()=>{wakeLk=null})}catch(e){}finally{wakeP=null}}
+document.addEventListener('visibilitychange',keepAwake);['pointerdown','keydown'].forEach(t=>addEventListener(t,keepAwake,{passive:true}));keepAwake();
+
+
 function adminSet(){
- const st={off:'아직 지정하지 않았습니다.',perm:'다시 연결이 필요합니다. 아래 [다시 연결]을 누르세요.',err:'폴더에 닿지 않습니다. 기록은 이 PC에 저장되고, 연결되면 자동으로 보냅니다. ('+esc(syncErr)+')',ok:'연결됨'+(lastSync?' · 마지막 동기화 '+fmt(lastSync).slice(11,19):'')}[syncState];
- return `<div class="panel"><h3>음성 안내</h3>
+ const st={off:'아직 지정하지 않았습니다.',perm:'다시 연결이 필요합니다. 아래 [다시 연결]을 눌러주세요.',err:'폴더에 닿지 않습니다. 기록은 이 PC에 저장되고, 연결되면 자동으로 보냅니다. ('+esc(syncErr)+')',ok:'연결됨'+(lastSync?' · 마지막 동기화 '+fmt(lastSync).slice(11,19):'')}[syncState];
+ return `<div class="panel"><h3>태블릿 준비</h3>
+  <div class="set"><div class="t"><b>화면 꺼짐 방지</b><span>${!('wakeLock' in navigator)?'이 브라우저는 지원하지 않습니다. 태블릿 설정 → 디스플레이 → 화면 자동 꺼짐 시간을 가장 길게 해주세요.':wakeLk?'켜짐 · 앱이 보이는 동안 화면이 꺼지지 않습니다.':'화면을 한 번 누르면 켜집니다.'}</span></div></div>
+  <div class="set"><div class="t"><b>앱 고정 (다른 사람이 앱을 끄지 못하게)</b><span>① 설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → <b>앱 고정</b> 켜기 ② 최근 앱 버튼 → 식사딸깍 아이콘 → <b>이 앱 고정</b>. 풀 때는 뒤로 + 최근 앱 버튼을 함께 길게 누릅니다. (기종마다 메뉴 이름이 조금 다릅니다)</span></div></div>
+  <div class="set"><div class="t"><b>음성 · 볼륨</b><span>설정 → 텍스트 음성 변환 → Google 엔진 → 한국어 음성 데이터 설치. 미디어 볼륨을 올려주세요.</span></div></div></div>
+ <div class="panel"><h3>정산 · 하루 마감</h3>
+  <div class="set"><div class="t"><b>단가</b><span>1인 ${won(PRICE)} (부가세 별도 10%) · 월별 사용량 화면과 시트 '월별'에 금액이 계산됩니다.</span></div></div>
+  ${sw('closeOn','하루 마감 알림','정한 시각이 지나 관리 화면을 열면 하루 한 번 오늘 합계(시간대별 · 업체별 · 금액)를 보여 줍니다.')}
+  <div class="set"><div class="t"><b>마감 시각</b><span>이 시각이 지나면 알림이 뜹니다.</span></div><div class="row"><input type="time" id="sCloseAt" value="${esc(cfg.closeAt||'20:00')}"><button class="btn" id="sCloseNow">지금 보기</button></div></div></div>
+ <div class="panel"><h3>음성 안내</h3>
   ${sw('voice','음성 켜기','카드 확인, 인원 확인을 소리로 읽어 줍니다.')}
   ${sw('sayName','업체명 말하기','켜면 "테스트1, 5명 확인되었습니다" / 끄면 "5명 확인되었습니다"')}
-  <div class="set"><div class="t"><b>음성 시험</b><span>${koVoice?'한국어 음성: '+esc(koVoice.name):(/Android/i.test(navigator.userAgent)?'한국어 음성을 찾지 못했습니다. 안드로이드 설정 → 일반 → 텍스트 음성 변환(TTS)에서 한국어를 설치하세요.':'한국어 음성을 찾지 못했습니다. Windows 설정 → 시간 및 언어 → 음성에서 한국어를 추가하세요.')}</span></div><button class="btn" id="sTest">들어 보기</button></div></div>
+  <div class="set"><div class="t"><b>음성 시험</b><span>${koVoice?'한국어 음성: '+esc(koVoice.name):(/Android/i.test(navigator.userAgent)?'한국어 음성을 찾지 못했습니다. 안드로이드 설정 → 일반 → 텍스트 음성 변환(TTS)에서 한국어를 설치해주세요.':'한국어 음성을 찾지 못했습니다. Windows 설정 → 시간 및 언어 → 음성에서 한국어를 추가해주세요.')}</span></div><button class="btn" id="sTest">들어 보기</button></div></div>
  <div class="panel"><h3>등록 화면</h3>
   ${sw('showMonth','완료 화면에 이번 달 누적 표시','등록이 끝나면 "이번 달 테스트1 누적 135명"을 보여 줍니다.')}
   ${sw('saverOn','대기 화면에 소개 영상','입력이 없으면 소개 영상을 띄웁니다. 화면을 누르면 카드 화면으로, 카드를 찍으면 바로 인원 선택으로 넘어갑니다.')}
@@ -921,30 +1213,34 @@ function adminSet(){
   <div class="set"><div class="t"><b>상태</b><span>${st}</span></div><div class="row"><button class="btn" id="sPick">${dirH?'다른 폴더 지정':'폴더 지정'}</button>${syncState==='perm'?'<button class="btn pri" id="sRe">다시 연결</button>':''}${dirH?'<button class="btn" id="sNow">지금 동기화</button>':''}</div></div>
   <div class="set"><div class="t"><b>연결된 다른 장치</b><span>${remote.size?[...remote.values()].map(v=>esc(v.name)+' '+n0(v.events.length)+'건').join(' · '):'아직 없습니다.'}</span></div></div></div>
  <div class="panel"><h3>보안</h3>
-  <div class="set"><div class="t"><b>관리자 PIN</b><span>이 PC의 관리 화면 PIN입니다. 5번 틀리면 1분 동안 잠깁니다.</span></div><button class="btn" id="sPin">PIN 변경</button></div>
+  <div class="set"><div class="t"><b>관리자 PIN</b><span>이 기기의 관리 화면 PIN(숫자 4~8자리)입니다. 관리 화면을 나간 뒤 10분 동안은 다시 묻지 않습니다(5분 동안 손대지 않아 자동으로 잠기면 바로 다시 물음). 5번 틀릴 때마다 1분 → 5분 → 30분 → 2시간 동안 잠깁니다.</span></div><button class="btn" id="sPin">PIN 변경</button></div>
   <div class="set"><div class="t"><b>기록 검증</b><span>${problems.length?problems.map(esc).join(' / '):'모든 기록이 정상입니다. 기록은 장치별로 사슬처럼 묶여 있어 중간을 고치거나 지우면 표시됩니다.'}</span></div><button class="btn" id="sVerify">다시 검증</button></div></div>
  <div class="panel"><h3>백업 파일 (인터넷 없이도 보관)</h3><p class="desc">이 기기 기록 전체를 파일 하나로 "다운로드" 폴더에 저장합니다. 탭을 초기화하거나 바꿨을 때 [불러오기]로 되살립니다. USB로 옮겨 보관해도 됩니다.</p>
   ${sw('backupOn','하루 한 번 자동 백업','그날 첫 등록 때 자동으로 저장합니다.')}
-  <div class="set"><div class="t"><b>마지막 백업</b><span>${cfg.lastBackup?esc(cfg.lastBackup):'아직 없습니다.'} · 이 기기 기록 ${n0(own.length)}건</span></div><div class="row"><button class="btn" id="bNow">지금 백업</button><label class="btn">불러오기<input type="file" id="bLoad" accept=".json,application/json" hidden></label></div></div></div>
+  <div class="set"><div class="t"><b>마지막 백업</b><span>${cfg.lastBackup?esc(cfg.lastBackup):'아직 없습니다.'} · 이 기기 기록 ${n0(own.length)}건</span></div><div class="row"><button class="btn" id="bNow">지금 백업</button><label class="btn">불러오기<input type="file" id="bLoad" accept=".json,application/json" hidden></label></div></div>
+  <div class="set"><div class="t"><b>기기 저장 공간</b><span id="stoInfo">계산 중…</span></div></div></div>
  <div class="panel"><h3>시험 데이터</h3>
   ${sw('sampleOn','시험 데이터 보이기','테스트1~10의 최근 3개월 가상 기록입니다. 이 PC에서만 보이고 공유폴더로 나가지 않습니다.')}
   <div class="set"><div class="t"><b>시험 데이터 ${n0(sample.filter(e=>e.kind==='reg').length)}건</b><span>실제 운영을 시작할 때는 위 스위치를 끄세요.</span></div><button class="btn" id="sRegen">다시 만들기</button></div></div>`;
 }
 function bindSet(a){
+ a.querySelector('#sCloseAt').onchange=e=>{if(/^\d\d:\d\d$/.test(e.target.value)){cfg.closeAt=e.target.value;saveCfg();toast(`마감 알림을 ${e.target.value}로 정했습니다.`)}};
+ a.querySelector('#sCloseNow').onclick=()=>dayClose(true);
  a.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{cfg[el.dataset.k]=el.checked;saveCfg();if(el.dataset.k==='sampleOn'){_rec=null;renderAdmin()}});
  a.querySelector('#sTest').onclick=()=>{const was=cfg.voice;cfg.voice=true;speak(who('테스트1')+'5명 확인되었습니다');cfg.voice=was};
- a.querySelectorAll('[data-t]').forEach(el=>el.onchange=()=>{const t=JSON.parse(JSON.stringify(cfg.times));t[el.dataset.t][+el.dataset.x]=el.value;if(!el.value)return toast('시각을 입력하세요.','bad');cfg.times=t;saveCfg();toast('식사 시간대를 저장했습니다.')});
+ a.querySelectorAll('[data-t]').forEach(el=>el.onchange=()=>{const t=JSON.parse(JSON.stringify(cfg.times));t[el.dataset.t][+el.dataset.x]=el.value;if(!el.value)return toast('시각을 입력해주세요.','bad');if(t[el.dataset.t][0]===t[el.dataset.t][1]){el.value=cfg.times[el.dataset.t][+el.dataset.x];return toast('시작과 끝 시각이 같을 수 없습니다.','bad')}cfg.times=t;saveCfg();toast('식사 시간대를 저장했습니다.')});
  a.querySelector('#sDev').onchange=e=>{cfg.deviceName=e.target.value.trim()||'이름 없는 장치';saveCfg();$('#devChip').textContent=cfg.deviceName;ownWritten=-1;syncNow()};
  a.querySelector('#sStart').onchange=e=>{cfg.startView=e.target.value;saveCfg()};
  a.querySelector('#sSaverSec').onchange=e=>{cfg.saverSec=+e.target.value;saveCfg()};
  a.querySelector('#sSaverNow').onclick=()=>{setView('kiosk');showSaver()};
  a.querySelector('#sPick').onclick=pickFolder;
+ fillSto(a);
  a.querySelector('#bNow').onclick=()=>{if(!own.length)return toast('아직 이 기기 기록이 없습니다.');backupNow();renderAdmin()};
  a.querySelector('#bLoad').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)restoreBackup(f)};
  a.querySelector('#gSave').onclick=async()=>{
   const u=a.querySelector('#gUrl').value.trim(),k=a.querySelector('#gKey').value.trim();
   if(!GS_URL.test(u))return toast('주소가 맞지 않습니다. https://script.google.com/macros/s/…/exec 형태여야 합니다.','bad');
-  if(k.length<6)return toast('연결 암호는 6자 이상으로 정하세요.','bad');
+  if(k.length<6)return toast('연결 암호는 6자 이상으로 정해주세요.','bad');
   if(u!==cfg.gsUrl){cfg.gsAck=0;cfg.gsCoUp=0;gsReset()}   // 새 시트: 처음부터 다시 받고, 시트가 알려 주는 대로 보냄
   cfg.gsUrl=u;cfg.gsKey=k;saveCfg();gsState='off';renderAdmin();
   await gsSync();
@@ -954,7 +1250,7 @@ function bindSet(a){
  const go=a.querySelector('#gOff');if(go)go.onclick=()=>{if(gsUnsent()&&!confirm(`아직 시트로 보내지 않은 기록이 ${gsUnsent()}건 있습니다. 그래도 끊을까요? (기록은 이 기기에 남습니다)`))return;cfg.gsUrl='';saveCfg();gsReset();setGs('off');renderAdmin();dirty()};
  const re=a.querySelector('#sRe');if(re)re.onclick=reconnect;
  const nw=a.querySelector('#sNow');if(nw)nw.onclick=()=>syncNow();
- a.querySelector('#sPin').onclick=async()=>{const x=await pinPad('PIN 변경','새 PIN 6자리');if(!x)return;const y=await pinPad('PIN 변경','한 번 더 입력하세요');if(!y)return;if(x!==y)return toast('두 PIN이 다릅니다.','bad');const salt=rid();cfg.pin={salt,h:await pbk(x,salt)};saveCfg();toast('PIN을 바꿨습니다.')};
+ a.querySelector('#sPin').onclick=changePin;
  a.querySelector('#sVerify').onclick=async()=>{await verifyAll();renderAdmin();toast(problems.length?'검증 경고가 있습니다.':'모든 기록이 정상입니다.',problems.length?'bad':'')};
  a.querySelector('#sRegen').onclick=()=>{sample=genSample();ls.set('sample',sample);_rec=null;renderAdmin();toast('시험 데이터를 다시 만들었습니다.')};
 }
@@ -966,12 +1262,22 @@ function csv(name,rows){
 /* ───────── 시작 ───────── */
 $('#devChip').textContent=cfg.deviceName;
 renderKiosk();
-verifyAll();
-initFolder();
-if(gsOn()){renderSyncChip();gsSync()}
+let persistOk=null;   // 저장 공간 부족 때 브라우저가 기록을 지우지 않게 요청한 결과 (거부되면 관리 화면에 경고)
+(async()=>{
+ // 기기 저장소(IndexedDB) 열기 → 예전 기록 옮기기 → 번호·해시는 저장된 마지막 기록에서 계산
+ try{
+  await migrateLs();
+  own=await evAll();
+  const last=own[own.length-1];cfg.n=last?last.n:0;cfg.lastH=last?last.h:'';
+  IDB_OK=true;saveCfg();
+ }catch(e){bootProblems.push('기기 저장소를 열지 못해 등록을 멈췄습니다 ('+(e&&e.message||e)+'). 관리자에게 알려주세요');renderBanner();problems=bootProblems.slice();renderBanner();RO=true;return}
+ booted=true;
+ verifyAll();initFolder();
+ if(gsOn()){renderSyncChip();gsSync()}
+ try{if(navigator.storage&&navigator.storage.persist)persistOk=await navigator.storage.persist()}catch(e){}
+})();
 /* 오프라인 앱: 한 번 열면 인터넷 없이도 켜짐. 새 버전은 받아 두었다가 대기 화면일 때 바꿈 */
 if(cfg.backupOn===undefined){cfg.backupOn=IS_APP;saveCfg()}
-try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 let appUpdate=false;
 if('serviceWorker' in navigator&&IS_APP&&location.protocol!=='file:'){
  navigator.serviceWorker.register('sw.js').catch(()=>{});
@@ -981,6 +1287,12 @@ if('serviceWorker' in navigator&&IS_APP&&location.protocol!=='file:'){
 }
 setInterval(()=>{if(view==='kiosk'&&kstate==='idle')renderKiosk()},60000);
 if(cfg.startView==='admin')setTimeout(openAdmin,300);
+
+/* 글자 위아래 정가운데: 이 기기의 글꼴로 실제 글자 모양(잉크)을 재서 줄 가운데로 옮김 */
+const _mcv=document.createElement('canvas').getContext('2d');
+function mid(root){(root||document).querySelectorAll('.mid').forEach(el=>{const s=getComputedStyle(el);_mcv.font=s.fontStyle+' '+s.fontWeight+' '+s.fontSize+' '+s.fontFamily;const m=_mcv.measureText(el.textContent.trim());const off=(m.fontBoundingBoxAscent-m.fontBoundingBoxDescent)/2-(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2;el.style.transform='translateY('+(-off).toFixed(2)+'px)'})}
+/* 새로 붙은 .mid만 다시 잼 (시계처럼 글자만 바뀌는 곳은 건너뜀) */
+let _mq=0,_mn=new Set();new MutationObserver(rs=>{for(const r of rs)for(const n of r.addedNodes)if(n.nodeType===1&&(n.classList.contains('mid')||n.querySelector('.mid')))_mn.add(n);if(_mn.size&&!_mq)_mq=requestAnimationFrame(()=>{_mq=0;const a=[..._mn];_mn.clear();a.forEach(n=>n.isConnected&&(n.classList.contains('mid')?mid(n.parentNode):mid(n)))})}).observe(document.body,{childList:true,subtree:true});addEventListener('resize',()=>mid());document.fonts&&document.fonts.ready.then(()=>mid());
 </script>
 </body>
 </html>

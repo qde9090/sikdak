@@ -1,5 +1,5 @@
 // 식사딸깍 오프라인 앱 · 자동 생성 파일 (앱만들기.ps1)
-const CACHE = 'sikdak-aa7da994590f';
+const CACHE = 'sikdak-a302e0fc95d9';
 const FILES = ['./', './index.html', './saver.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

@@ -1,349 +1,110 @@
-<meta charset="utf-8">
-<title>식사딸깍 진행 보고</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>식사딸깍 사용법</title>
 <style>
-/* 레이아웃: 16:9 영상 한 장 + 아래 재생 막대. 영상 안은 연초록 단일 테마, 바깥 틀만 화면 테마를 따름 */
-:root{
- --bg:#eef5f0; --panel:#ffffff; --ink:#1d2c25; --sub:#66786f; --line:#d6eadc; --accent:#3e9a6c; --soft:#e4f3e9;
- --font:"Noto Sans KR","Malgun Gothic","맑은 고딕",sans-serif;
-}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141b17;--panel:#1d2621;--ink:#e2ebe5;--sub:#9db0a6;--line:#2c3a32;--accent:#6cc394;--soft:#21342a;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#141b17;--panel:#1d2621;--ink:#e2ebe5;--sub:#9db0a6;--line:#2c3a32;--accent:#6cc394;--soft:#21342a;color-scheme:dark}
-body{background:var(--bg);color:var(--ink);font-family:var(--font);word-break:keep-all}
-.wrap{max-width:1280px;margin:0 auto;padding-block:24px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:14px}
-.stage{position:relative;width:100%;aspect-ratio:16/9;max-width:100%;border-radius:18px;overflow:hidden;box-shadow:0 10px 40px rgba(30,80,55,.14);background:#f3f9f4}
-canvas{display:block;width:100%;height:100%}
-.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
-.bar button{font:500 14px var(--font);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer;white-space:nowrap}
-.bar button:hover{background:var(--soft)}
-.bar button.pri{background:var(--accent);border-color:var(--accent);color:#fff}
-.bar button:focus-visible,.bar input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.bar input[type=range]{flex:1;min-width:140px;accent-color:var(--accent)}
-.time{font:500 14px var(--font);color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:92px;text-align:right}
-.scenes{display:flex;flex-wrap:wrap;gap:8px}
-.scenes button{font:400 13px var(--font);color:var(--sub);background:transparent;border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer;white-space:nowrap}
-.scenes button.on{color:var(--accent);border-color:var(--accent);background:var(--soft);font-weight:700}
-.note{font-size:13px;color:var(--sub);margin:0}
-/* 탭 대기 화면용 (?kiosk=1): 재생 막대 없이 화면 가득, 계속 반복 */
-.kiosk body{background:#e6f3ea;overflow:hidden}
-.kiosk .wrap{max-width:none;height:100vh;padding:0;place-items:center}
-.kiosk .stage{width:min(100vw,calc(100vh * 16 / 9));border-radius:0;box-shadow:none}
-.kiosk .bar,.kiosk .scenes,.kiosk .note{display:none}
-</style>
-<script>try{if(new URLSearchParams(location.search).has('kiosk'))document.documentElement.classList.add('kiosk')}catch(e){}</script>
+/* 대기 화면용 사용법 모션그래픽 · 15초 반복 · 어르신도 읽기 쉽게 큰 글씨, 천천히 */
+:root{--bg:#f5f6f4;--panel:#fff;--ink:#303a3a;--sub:#6f7976;--line:#e3e7e3;--accent:#406d62;--soft:#eaf2ee;--ok:#3f8a5c;--T:15s;
+ font-family:"함초롬돋움","HCR Dotum","맑은 고딕","Malgun Gothic",sans-serif}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);overflow:hidden}
+.stage{position:fixed;inset:0}
+.sc{position:absolute;inset:0 0 10vmin;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;animation:var(--T) linear infinite}
+/* 모든 장면 같은 틀: 그림 칸(높이 고정) + 문구 칸(높이 고정) → 장면이 바뀌어도 글자 위치가 그대로 */
+.vis{height:38vmin;display:flex;align-items:center;justify-content:center}
+.cap{height:20vmin;margin-top:6vmin;display:flex;flex-direction:column;align-items:center}
+.cap{font-size:7.2vmin;font-weight:700;text-align:center;line-height:1.3;letter-spacing:-.02em}
+.cap small{display:flex;align-items:center;justify-content:center;gap:1.6vmin;font-size:4.4vmin;font-weight:400;color:var(--sub);margin-top:2.4vmin}
+.num{display:flex;flex:none;width:9vmin;height:9vmin;border-radius:50%;background:var(--accent);color:#fff;align-items:center;justify-content:center;font-size:5.6vmin}
+.ln{display:flex;align-items:center;justify-content:center;gap:2.2vmin}
+.mid{display:inline-block;font-style:normal}
+/* 장면 시간: 1 표지 0–3.5s · 2 카드 3.5–8s · 3 인원 8–12.5s · 4 완료 12.5–15s (끝→처음 사이 빈 화면 0.7초 이내) */
+.s1{animation-name:s1}.s2{animation-name:s2}.s3{animation-name:s3}.s4{animation-name:s4}
+@keyframes s1{0%{opacity:0;transform:translateY(2vmin)}3%{opacity:1;transform:none}19%{opacity:1}23.3%,100%{opacity:0}}
+@keyframes s2{0%,23.3%{opacity:0}27.3%{opacity:1}49%{opacity:1}53.3%,100%{opacity:0}}
+@keyframes s3{0%,53.3%{opacity:0}57.3%{opacity:1}79%{opacity:1}83.3%,100%{opacity:0}}
+@keyframes s4{0%,83.3%{opacity:0}86.6%{opacity:1}98%{opacity:1}100%{opacity:0}}
 
-<div class="wrap">
- <div class="stage"><canvas id="cv" width="1920" height="1080" aria-label="식사딸깍 진행 보고 25초 모션그래픽"></canvas></div>
- <div class="bar">
-  <button id="play" class="pri">일시정지</button>
-  <button id="again">처음부터</button>
-  <input id="seek" type="range" min="0" max="10" step="0.01" value="0" aria-label="재생 위치">
-  <span class="time" id="time">0.0 / 10.0초</span>
-  <button id="save" hidden>영상 저장</button>
- </div>
- <div class="scenes" id="scenes"></div>
- <p class="note" id="note">표지 → 사용법 → 구조 → 진행 상황, 25초. 리더기 없이 화면 시뮬레이션으로 검증한 결과입니다.</p>
+/* 1. 표지 */
+.logo{width:24vmin;height:24vmin;border-radius:6vmin;background:var(--accent);display:flex;align-items:center;justify-content:center;box-shadow:none}
+.logo svg{width:13vmin;height:13vmin}
+
+
+/* 2. 카드 대기 */
+.scene{position:relative;width:70vmin;height:33vmin}
+.reader{position:absolute;right:4vmin;top:0;width:26vmin;height:26vmin;border-radius:4vmin;background:var(--panel);border:.6vmin solid var(--line);display:flex;align-items:center;justify-content:center;font-size:3.6vmin;color:var(--sub);animation:glow var(--T) linear infinite}
+.reader::after{content:"리더기";position:absolute;top:28vmin;font-size:3.8vmin;line-height:1}
+.ring{position:absolute;right:4vmin;top:0;width:26vmin;height:26vmin;border-radius:4vmin;border:.8vmin solid var(--accent);opacity:0;animation:ring var(--T) linear infinite}
+.card{position:absolute;left:0;top:3.5vmin;width:30vmin;height:19vmin;border-radius:2.4vmin;background:linear-gradient(135deg,#4f8576,#31594f);box-shadow:0 1.6vmin 3vmin rgba(0,0,0,.18);color:#fff;padding:0 3vmin;font-size:3.4vmin;font-weight:700;line-height:1;display:flex;flex-direction:column;justify-content:center;gap:3vmin;animation:card var(--T) cubic-bezier(.45,0,.3,1) infinite}
+.card i{display:block;width:7vmin;height:5vmin;border-radius:1vmin;background:#e8d9a8}
+/* 카드가 4.5s에 출발 → 6.6s 도착, 7s에 리더기 반짝 */
+@keyframes card{0%,30%{transform:translateX(0)}44%,53.3%{transform:translateX(36vmin)}100%{transform:translateX(36vmin)}}
+@keyframes glow{0%,44%{background:var(--panel)}46.6%,52%{background:var(--soft)}53.3%,100%{background:var(--panel)}}
+@keyframes ring{0%,44.6%{opacity:0;transform:scale(1)}46.6%{opacity:.9;transform:scale(1)}52%{opacity:0;transform:scale(1.35)}100%{opacity:0}}
+
+/* 3. 인원 누르기 */
+/* 앱의 인원 화면과 같은 모양: 1~3 한 줄 크게, 숫자 아래 "명" */
+.grid{position:relative;display:grid;grid-template-columns:repeat(3,21vmin);gap:3vmin}
+.grid b{height:23vmin;border-radius:3.2vmin;background:var(--panel);border:.5vmin solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2vmin;font-size:12vmin;line-height:1}
+.grid b small{font-size:3.6vmin;font-weight:400;color:var(--sub)}
+.grid b.t small{animation:presss var(--T) linear infinite}
+@keyframes presss{0%,69.6%{color:var(--sub)}70.3%,83.3%{color:#fff}100%{color:var(--sub)}}
+.vis.g{align-items:flex-start;padding-top:3vmin}
+.grid b.t{animation:press var(--T) linear infinite}
+.grid b.t{position:relative}
+.finger{position:absolute;z-index:2;width:9vmin;height:9vmin;left:50%;top:50%;margin:-4.5vmin 0 0 -4.5vmin;border-radius:50%;background:rgba(255,255,255,.35);border:.7vmin solid #fff;box-shadow:0 0 0 .6vmin var(--accent),0 1vmin 2.4vmin rgba(0,0,0,.3);opacity:0;animation:finger var(--T) cubic-bezier(.45,0,.3,1) infinite}
+/* 손가락: 9.2s에 나타나 10.4s에 "3"(오른쪽 끝)을 누르고 → 가운데 아래 [확인]으로 가서 11.5s에 누름 (앱과 같은 순서)
+   [확인] 중심 = "3" 중심에서 왼쪽 24vmin(58.5→34.5), 아래 18.6vmin(11.5→30.1) */
+@keyframes finger{0%,61%{opacity:0;transform:translate(12vmin,26vmin)}63%{opacity:1;transform:translate(12vmin,26vmin)}69%{opacity:1;transform:translate(0,0) scale(1)}70%{transform:translate(0,0) scale(.8)}71.3%{transform:translate(0,0) scale(1)}75%{transform:translate(-24vmin,18.6vmin) scale(1)}76.3%{transform:translate(-24vmin,18.6vmin) scale(.8)}77.6%,81%{opacity:1;transform:translate(-24vmin,18.6vmin) scale(1)}83.3%,100%{opacity:0;transform:translate(-24vmin,18.6vmin)}}
+@keyframes press{0%,69.6%{background:var(--panel);color:var(--ink);border-color:var(--line)}70.3%,83.3%{background:var(--accent);color:#fff;border-color:var(--accent)}100%{background:var(--panel)}}
+/* [확인]: 인원을 고르기 전에는 흐리게, 고르면 진하게 (앱과 같음) */
+.okb{position:absolute;left:50%;top:25.6vmin;width:22vmin;height:9vmin;margin-left:-11vmin;border-radius:2.4vmin;display:flex;align-items:center;justify-content:center;font-size:4.6vmin;font-weight:700;background:var(--accent);color:#fff;animation:okb var(--T) linear infinite}
+@keyframes okb{0%,69.6%{opacity:.35;transform:none}70.3%,75.9%{opacity:1;transform:none}76.3%{transform:scale(.94)}77.6%,100%{opacity:1;transform:none}}
+
+/* 4. 완료 */
+.check{width:28vmin;height:28vmin;border-radius:50%;background:var(--ok);display:flex;align-items:center;justify-content:center;animation:pop var(--T) cubic-bezier(.3,1.4,.5,1) infinite}
+.check svg{width:16vmin;height:16vmin}
+.say{color:var(--accent);font-weight:700}
+.say svg{width:5.4vmin;height:5.4vmin}
+@keyframes pop{0%,83.3%{transform:scale(.4)}87.3%,100%{transform:scale(1)}}
+
+/* 아래 단계 표시 */
+.steps{position:fixed;left:0;right:0;bottom:5vmin;display:flex;justify-content:center;gap:3vmin}
+.steps span{width:3vmin;height:3vmin;border-radius:50%;background:var(--line)}
+.steps span:nth-child(1){animation:d1 var(--T) linear infinite}
+.steps span:nth-child(2){animation:d2 var(--T) linear infinite}
+.steps span:nth-child(3){animation:d3 var(--T) linear infinite}
+@keyframes d1{0%,23.3%{background:var(--line)}25%,53.3%{background:var(--accent)}55%,100%{background:var(--line)}}
+@keyframes d2{0%,53.3%{background:var(--line)}55%,83.3%{background:var(--accent)}85%,100%{background:var(--line)}}
+@keyframes d3{0%,83.3%{background:var(--line)}85%,100%{background:var(--accent)}}
+@media (prefers-reduced-motion:reduce){.card,.finger{animation-timing-function:steps(1)}}
+</style></head>
+<body><div class="stage" aria-label="식사 등록 방법: 카드를 리더기에 대고, 인원을 누르고 확인을 누르면 끝납니다">
+
+<div class="sc s1">
+ <div class="vis"><div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg></div></div>
+ <div class="cap"><div class="ln"><span class="mid">식사 등록, 이렇게 해주세요</span></div><small>두 번만 하면 끝납니다</small></div>
 </div>
 
+<div class="sc s2">
+ <div class="vis"><div class="scene"><div class="reader"></div><div class="ring"></div><div class="card">업체 카드<i></i></div></div></div>
+ <div class="cap"><div class="ln"><span class="num"><i class="mid">1</i></span><span class="mid">카드를 리더기에 대주세요</span></div><small>“삑” 소리가 나면 됩니다</small></div>
+</div>
+
+<div class="sc s3">
+ <div class="vis g"><div class="grid"><b><i class="mid">1</i><small>명</small></b><b><i class="mid">2</i><small>명</small></b><b class="t"><i class="mid">3</i><small>명</small><span class="finger"></span></b><span class="okb"><i class="mid">확인</i></span></div></div>
+ <div class="cap"><div class="ln"><span class="num"><i class="mid">2</i></span><span class="mid">먹는 사람 수를 눌러주세요</span></div><small>3명이면 3 → 꼭 [확인] · [확인]을 안 누르면 10초 뒤 1명으로 등록</small></div>
+</div>
+
+<div class="sc s4">
+ <div class="vis"><div class="check"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.25l4.5 4.5L19 7.25"/></svg></div></div>
+ <div class="cap"><div class="ln"><span class="num"><i class="mid">3</i></span><span class="mid">이 화면이 나오면 끝입니다</span></div><small class="say"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg><span class="mid">“확인되었습니다” 하고 알려 드립니다</span></small></div>
+</div>
+
+<div class="steps"><span></span><span></span><span></span></div>
+</div>
 <script>
-"use strict";
-const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
-const W=1920,H=1080,DUR=10;
-const SPEED=0.4,REAL=DUR/SPEED;                 // 재생 속도 40% → 실제 25초
-const REALS=Math.round(REAL);
-const FONT='"Noto Sans KR","Malgun Gothic","맑은 고딕",sans-serif';
-const C={bg1:'#f4faf5',bg2:'#e2f2e7',mint:'#9bdab3',green:'#3e9a6c',deep:'#235a41',ink:'#1d2c25',sub:'#66786f',line:'#d6eadc',soft:'#e8f6ed',amber:'#cf9227',amberSoft:'#fbf0d9',grey:'#b9c6be',white:'#ffffff'};
-const ST=[0,2.3,4.9,7.4];                       // 장면 시작: 표지 · 사용법 · 구조 · 진행 상황
-const SCENES=['표지','사용법','구조','진행 상황'];
-
-/* ── 수학 ── */
-const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
-const lerp=(a,b,p)=>a+(b-a)*p;
-const prog=(t,a,b)=>clamp((t-a)/(b-a));
-const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
-const eOut=x=>1-Math.pow(1-x,3);
-const back=x=>{const c1=1.70158,c3=c1+1;return 1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2)};
-const hx=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
-const mix=(a,b,p)=>{const A=hx(a),B=hx(b);return `rgb(${A.map((v,i)=>Math.round(lerp(v,B[i],p))).join(',')})`};
-
-/* ── 그리기 도구 ── */
-function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
-function T(s,x,y,o={}){const{size=24,weight=400,color=C.ink,align='left',alpha=1}=o;if(alpha<=0)return;ctx.save();ctx.globalAlpha*=alpha;ctx.font=`${weight} ${size}px ${FONT}`;ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline='alphabetic';ctx.fillText(s,x,y);ctx.restore()}
-function I(d,x,y,s,color,lw=2,alpha=1){if(alpha<=0)return;ctx.save();ctx.globalAlpha*=alpha;ctx.translate(x,y);ctx.scale(s/24,s/24);ctx.strokeStyle=color;ctx.lineWidth=lw;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke(new Path2D(d));ctx.restore()}
-function chip(label,x,y,o={}){
- const{size=22,color=C.green,bg=C.soft,alpha=1,align='left',weight=500,icon=null,scale=1}=o;if(alpha<=0)return 0;
- ctx.save();ctx.font=`${weight} ${size}px ${FONT}`;const tw=ctx.measureText(label).width;const ih=icon?size+8:0;const w=tw+size*1.4+ih,h=size*1.9;
- const x0=align==='center'?x-w/2:align==='right'?x-w:x;
- ctx.globalAlpha*=alpha;ctx.translate(x0+w/2,y+h/2);ctx.scale(scale,scale);ctx.translate(-(x0+w/2),-(y+h/2));
- rr(x0,y,w,h,h/2);ctx.fillStyle=bg;ctx.fill();
- if(icon)I(icon,x0+size*.7,y+(h-size)/2,size,color,2.6);
- ctx.fillStyle=color;ctx.textBaseline='middle';ctx.fillText(label,x0+size*.7+ih,y+h/2+1);ctx.restore();return w;
-}
-const P={
- logo:'M3 12h18a9 9 0 0 1-18 0Z M8 3l3 7 M16 3l-3 7',
- cardBody:'M3.5 7h11a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 2 15.5v-7A1.5 1.5 0 0 1 3.5 7Z M5 13.5h4',
- waves:'M18.5 9a4.5 4.5 0 0 1 0 6 M21 6.5a8 8 0 0 1 0 11',
- speaker:'M4 9.5h3l4.5-3.5v12l-4.5-3.5H4Z M15 9.5a3.5 3.5 0 0 1 0 5 M17.5 7a7 7 0 0 1 0 10',
- folder:'M3 7A1.5 1.5 0 0 1 4.5 5.5H9l2 2h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z',
- tablet:'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M10.5 18h3',
- monitor:'M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z M9 20h6 M12 16v4',
- check:'M5 12.5l4.5 4.5L19 7.5',
- clock:'M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18Z M12 7.5V12l3 2',
- lock:'M7 11V8a5 5 0 0 1 10 0v3 M5.5 11h13v9h-13Z',
- shield:'M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5c-4.3-1.5-7.5-5-7.5-9.5V6Z M9 12l2.2 2.2L15.5 10',
- offline:'M7.5 18H17a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.3 9.2A4.5 4.5 0 0 0 7.5 18Z M4 4l16 16',
- arrow:'M5 12h14 M13 6l6 6l-6 6',
- chevron:'M9 5l7 7l-7 7'
-};
-
-/* ── 배치 (장면별 상자 자리 · PPT 모핑처럼 사이를 이어 줌) ── */
-const G=C.green,Wt=C.white;
-const L=[
- [{x:860,y:210,w:200,h:200,r:56,f:G,a:1},...Array(4).fill(0).map(()=>({x:860,y:210,w:200,h:200,r:56,f:Wt,a:0}))],
- [0,1,2,3].map(i=>({x:125+i*430,y:300,w:380,h:560,r:36,f:Wt,a:1})).concat([{x:1415,y:300,w:380,h:560,r:36,f:Wt,a:0}]),
- [{x:140,y:380,w:440,h:300,r:32,f:Wt,a:1},{x:1340,y:255,w:440,h:250,r:32,f:Wt,a:1},{x:1340,y:585,w:440,h:250,r:32,f:Wt,a:1},{x:740,y:380,w:440,h:300,r:32,f:Wt,a:1},{x:740,y:380,w:440,h:300,r:32,f:Wt,a:0}],
- [0,1,2,3,4].map(i=>({x:110+i*346,y:270,w:316,h:300,r:30,f:Wt,a:1}))
-];
-const MV=0.32;                                   // 상자 이동(모핑) 길이: 0.32 → 실제 0.8초
-function sceneAt(t){let s=0;for(let k=1;k<4;k++)if(t>=ST[k]-0.1)s=k;return s}
-function box(i,t){
- const s=sceneAt(t),p=s===0?1:ease(prog(t,ST[s]-0.1,ST[s]-0.1+MV));
- const a=L[Math.max(0,s-1)][i],b=L[s][i];
- const o={x:lerp(a.x,b.x,p),y:lerp(a.y,b.y,p),w:lerp(a.w,b.w,p),h:lerp(a.h,b.h,p),r:lerp(a.r,b.r,p),f:mix(a.f,b.f,p),a:lerp(a.a,b.a,p)};
- if(s===0&&i===0){const k=back(prog(t,0.05,0.3));const cx=o.x+o.w/2,cy=o.y+o.h/2;o.w*=k;o.h*=k;o.x=cx-o.w/2;o.y=cy-o.h/2;o.a=clamp(prog(t,0.05,0.15))}
- return o;
-}
-function drawBox(o,hl=0,lift=0){
- if(o.a<=0.01||o.w<2)return;
- ctx.save();ctx.globalAlpha*=o.a;
- ctx.shadowColor=`rgba(35,90,65,${0.12+hl*0.08})`;ctx.shadowBlur=46+hl*20;ctx.shadowOffsetY=16+hl*6;
- rr(o.x,o.y-lift,o.w,o.h,o.r);ctx.fillStyle=o.f;ctx.fill();
- ctx.shadowColor='transparent';ctx.lineWidth=2+hl*2.5;ctx.strokeStyle=o.f.includes('62, 154')||o.f==='rgb(62,154,108)'?'rgba(0,0,0,0)':mix(C.line,C.green,hl);ctx.stroke();
- ctx.restore();
-}
-function inBox(o,alpha,lift,fn){if(alpha<=0.01||o.a<=0.01)return;ctx.save();rr(o.x,o.y-lift,o.w,o.h,o.r);ctx.clip();ctx.globalAlpha*=alpha*o.a;ctx.translate(o.x,o.y-lift);fn(o.w,o.h);ctx.restore()}
-const fadeIn=(t,s,a=.12,b=.34)=>s===0?prog(t,0.3,0.6):prog(t,ST[s]+a,ST[s]+b);
-const fadeOutAt=(t,s)=>s>=3?1:1-prog(t,ST[s+1]-0.14,ST[s+1]+0.02);
-const show=(t,s,a,b)=>fadeIn(t,s,a,b)*fadeOutAt(t,s);
-
-/* ── 배경 ── */
-function bg(t){
- const g=ctx.createLinearGradient(0,0,W,H);g.addColorStop(0,C.bg1);g.addColorStop(1,C.bg2);ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
- [[1640,140,260,.55,0],[220,960,320,.45,2],[1500,980,180,.35,4]].forEach(([x,y,r,a,ph])=>{
-  const dx=Math.sin(t*.5+ph)*24,dy=Math.cos(t*.4+ph)*18;const rg=ctx.createRadialGradient(x+dx,y+dy,0,x+dx,y+dy,r);
-  rg.addColorStop(0,`rgba(155,218,179,${a})`);rg.addColorStop(1,'rgba(155,218,179,0)');ctx.fillStyle=rg;ctx.beginPath();ctx.arc(x+dx,y+dy,r,0,7);ctx.fill();
- });
- ctx.save();ctx.globalAlpha=.5;ctx.strokeStyle='#ffffff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(1700+Math.sin(t*.3)*10,170,190,0,7);ctx.stroke();ctx.restore();
-}
-
-/* ── 장면 0 · 표지 ── */
-function cover(t){
- const a=fadeOutAt(t,0);
- T('식사딸깍',960,560,{size:120,weight:900,align:'center',color:C.deep,alpha:a*eOut(prog(t,0.35,0.85))});
- T('RFID 식사 인원 등록 · 진행 보고',960,632,{size:40,weight:500,align:'center',color:C.sub,alpha:a*prog(t,0.6,1.05)});
- chip('리더기 도착 전 · 화면 시뮬레이션으로 검증 완료',960,690,{size:28,align:'center',alpha:a*prog(t,0.95,1.35),scale:lerp(.9,1,eOut(prog(t,0.95,1.35))),icon:P.check});
- T('회사 식당에서 업체별 식사 인원을 카드로 기록하는 프로그램입니다',960,812,{size:32,weight:500,align:'center',color:C.ink,alpha:a*prog(t,1.15,1.55)});
- T('2026. 11. 22  ·  버전 0.1',960,872,{size:24,align:'center',color:C.sub,alpha:a*prog(t,1.3,1.7)});
-}
-function coverIcon(w,h,t){I(P.logo,w*.2,h*.2,w*.6,'#ffffff',2.2)}
-
-/* ── 장면 1 · 사용법 ── */
-const STEPS=[
- {n:1,title:'카드 찍기',l:['업체 카드를 리더기에','대면 바로 인식'],tag:'삑 → 업체 확인'},
- {n:2,title:'인원 선택',l:['5명씩 한 화면,','옆으로 밀면 최대 15명'],tag:'1–5 · 6–10 · 11–15'},
- {n:3,title:'확인 · 음성',l:['인원을 소리로 읽어 주고,','잘못 누르면 바로 고침'],tag:'1분 안에 다시 찍으면 수정'},
- {n:4,title:'자동 전달',l:['공유폴더로 5초마다,','사무실 PC에 바로 반영'],tag:'월별 업체 보고'}
-];
-const activeStep=t=>{const p=prog(t,ST[1]+0.75,ST[1]+2.35);return p<=0?-1:Math.min(3,Math.floor(p*4))};
-function stepCard(i,w,h,t){
- const s=STEPS[i],lt=t-ST[1],on=activeStep(t)===i;
- ctx.fillStyle=C.green;ctx.beginPath();ctx.arc(62,62,26,0,7);ctx.fill();
- T(String(s.n),62,71,{size:26,weight:700,align:'center',color:'#fff'});
- T(s.title,104,73,{size:34,weight:700});
- const px=36,py=120,pw=w-72,ph=210;rr(px,py,pw,ph,24);ctx.fillStyle=C.soft;ctx.fill();
- const cx=px+pw/2,cy=py+ph/2;
- if(i===0){
-  I(P.cardBody,cx-70,cy-62,124,C.deep,1.6);
-  const pulse=on?.4+.6*Math.abs(Math.sin(lt*7)):.55;I(P.waves,cx-70,cy-62,124,C.green,1.6,pulse);
-  if(on){ctx.save();ctx.globalAlpha=.35*(1-((lt*1.6)%1));ctx.strokeStyle=C.green;ctx.lineWidth=3;ctx.beginPath();ctx.arc(cx+38,cy,40+((lt*1.6)%1)*50,0,7);ctx.stroke();ctx.restore()}
- }else if(i===1){
-  const pick=lt>1.45?4:lt>1.2?2:-1;
-  for(let k=0;k<5;k++){const bx=cx-136+k*56,by=cy-52;rr(bx,by,48,64,12);ctx.fillStyle=k===pick?C.green:'#fff';ctx.fill();ctx.strokeStyle=k===pick?C.green:C.line;ctx.lineWidth=2;ctx.stroke();T(String(k+1),bx+24,by+43,{size:28,weight:700,align:'center',color:k===pick?'#fff':C.ink})}
-  ['1–5','6–10','11–15'].forEach((lb,k)=>chip(lb,cx-150+k*102,cy+30,{size:16,bg:k===0?'#fff':'rgba(255,255,255,.55)',color:k===0?C.green:C.sub,weight:k===0?700:400}));
- }else if(i===2){
-  I(P.speaker,px+16,cy-28,56,C.deep,1.8);
-  const bw=pw-92,bx=px+80,by=cy-34;rr(bx,by,bw,68,20);ctx.fillStyle='#fff';ctx.fill();
-  ctx.beginPath();ctx.moveTo(bx,by+26);ctx.lineTo(bx-12,by+34);ctx.lineTo(bx,by+42);ctx.fill();
-  const typed='5명 확인되었습니다';const n=on||lt>2?typed.length:Math.floor(typed.length*clamp((lt-1.5)/.5));
-  T(typed.slice(0,Math.max(0,n)),bx+bw/2,by+43,{size:21,weight:500,color:C.deep,align:'center'});
- }else{
-  const xs=[cx-96,cx,cx+96];[P.tablet,P.folder,P.monitor].forEach((d,k)=>I(d,xs[k]-28,cy-40,56,C.deep,1.8));
-  for(let k=0;k<2;k++){const x1=xs[k]+34,x2=xs[k+1]-34;ctx.save();ctx.strokeStyle=C.mint;ctx.lineWidth=3;ctx.setLineDash([6,8]);ctx.lineDashOffset=-lt*30;ctx.beginPath();ctx.moveTo(x1,cy-12);ctx.lineTo(x2,cy-12);ctx.stroke();ctx.restore()}
-  T('5초마다 자동',cx,cy+62,{size:20,align:'center',color:C.green,weight:500});
- }
- T(s.l[0],36,392,{size:25});T(s.l[1],36,430,{size:25,color:C.sub});
- chip(s.tag,36,h-78,{size:19,color:on?'#fff':C.green,bg:on?C.green:C.soft});
-}
-
-/* ── 장면 2 · 구조 ── */
-const NODES={0:{icon:P.tablet,title:'식당 윈도우 탭',sub:'RFID 리더기 · 카드 등록',tag:'끊겨도 탭에 먼저 저장'},
- 3:{icon:P.folder,title:'회사 공유폴더',sub:'모든 기록이 모이는 곳',tag:'서로 덮어쓰기 없음'},
- 1:{icon:P.monitor,title:'사무실 PC',sub:'월별 사용량 · 수정 · 취소'},
- 2:{icon:P.monitor,title:'다른 PC',sub:'같은 기록이 자동 반영'}};
-function node(i,w,h){
- const n=NODES[i];if(!n)return;
- ctx.fillStyle=C.soft;ctx.beginPath();ctx.arc(76,76,40,0,7);ctx.fill();I(n.icon,52,52,48,C.deep,1.8);
- T(n.title,36,170,{size:34,weight:700});T(n.sub,36,212,{size:24,color:C.sub});
- if(n.tag)chip(n.tag,36,236,{size:19,icon:i===0?P.check:P.shield});
-}
-function bez(p0,p1,p2,p3,u){const v=1-u;return[v*v*v*p0[0]+3*v*v*u*p1[0]+3*v*u*u*p2[0]+u*u*u*p3[0],v*v*v*p0[1]+3*v*v*u*p1[1]+3*v*u*u*p2[1]+u*u*u*p3[1]]}
-function wires(t){
- const a=show(t,2,.45,.85);if(a<=0)return;const lt=t-ST[2];
- const segs=[[[580,530],[660,530],[660,530],[740,530]],[[1180,500],[1260,500],[1260,380],[1340,380]],[[1180,560],[1260,560],[1260,710],[1340,710]]];
- segs.forEach((s,k)=>{
-  const dp=eOut(prog(t,ST[2]+.45+k*.12,ST[2]+.95+k*.12));
-  ctx.save();ctx.globalAlpha*=a;ctx.strokeStyle=C.mint;ctx.lineWidth=5;ctx.lineCap='round';ctx.beginPath();
-  for(let u=0;u<=dp+1e-6;u+=.02){const q=bez(...s,Math.min(u,dp));u===0?ctx.moveTo(...q):ctx.lineTo(...q)}ctx.stroke();
-  if(dp>=1)for(let d=0;d<3;d++){const u=((lt*.7)+d/3)%1;const q=bez(...s,u);ctx.fillStyle=C.green;ctx.beginPath();ctx.arc(q[0],q[1],7,0,7);ctx.fill()}
-  ctx.restore();
- });
- chip('5초마다',660,462,{size:20,align:'center',alpha:a*prog(t,ST[2]+.9,ST[2]+1.2),bg:'#fff'});
- const cs=[['인터넷 · 서버 없음',P.offline],['관리 화면 PIN 잠금',P.lock],['몰래 고치면 빨간 경고',P.shield]];
- let x=140;cs.forEach(([lb,ic],k)=>{const al=a*prog(t,ST[2]+1.1+k*.15,ST[2]+1.4+k*.15);x+=chip(lb,x,900,{size:24,icon:ic,bg:'#fff',alpha:al,scale:lerp(.85,1,back(prog(t,ST[2]+1.1+k*.15,ST[2]+1.45+k*.15)))})+16});
-}
-
-/* ── 장면 3 · 진행 상황 ── */
-const STAGES=[
- {title:'설계',st:'done',l:['화면 흐름 · 규칙 확정','']},
- {title:'개발',st:'done',l:['식사딸깍 0.1 완성','바로가기 · 안내서 포장']},
- {title:'시뮬레이션 시험',st:'done',l:['카드 입력을 흉내 내','전 기능 통과']},
- {title:'현장 시험',st:'wait',l:['리더기 도착 후','탭에서 실제 태그']},
- {title:'운영 시작',st:'next',l:['시험 데이터 끄고','실제 업체 카드 연결']}
-];
-function stage(i,w,h,t){
- const s=STAGES[i],ap=back(prog(t,ST[3]+.25+i*.12,ST[3]+.45+i*.12));
- const col=s.st==='done'?C.green:s.st==='wait'?C.amber:C.grey;
- ctx.save();ctx.translate(64,64);ctx.scale(ap,ap);
- if(s.st==='next'){ctx.strokeStyle=col;ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,0,28,0,7);ctx.stroke();ctx.fillStyle=col;ctx.beginPath();ctx.arc(0,0,7,0,7);ctx.fill()}
- else{ctx.fillStyle=col;ctx.beginPath();ctx.arc(0,0,28,0,7);ctx.fill();I(s.st==='done'?P.check:P.clock,-16,-16,32,'#fff',2.6)}
- ctx.restore();
- chip(s.st==='done'?'완료':s.st==='wait'?'대기':'예정',108,44,{size:19,color:col,bg:s.st==='done'?C.soft:s.st==='wait'?C.amberSoft:'#eef2ef',weight:700,alpha:clamp(ap)});
- T(s.title,36,160,{size:30,weight:700});
- T(s.l[0],36,206,{size:22,color:C.sub});if(s.l[1])T(s.l[1],36,240,{size:22,color:C.sub});
-}
-function track(t){
- const a=show(t,3,.4,.8);if(a<=0)return;
- const xs=[0,1,2,3,4].map(i=>110+i*346+158),y=640;
- ctx.save();ctx.globalAlpha*=a;ctx.lineCap='round';
- ctx.strokeStyle='#d5e3da';ctx.lineWidth=10;ctx.beginPath();ctx.moveTo(xs[0],y);ctx.lineTo(xs[4],y);ctx.stroke();
- const f=eOut(prog(t,ST[3]+.6,ST[3]+1.5));const fx=lerp(xs[0],xs[2],f);
- ctx.strokeStyle=C.green;ctx.beginPath();ctx.moveTo(xs[0],y);ctx.lineTo(fx,y);ctx.stroke();
- if(f>=1){const g=prog(t,ST[3]+1.5,ST[3]+1.9);ctx.strokeStyle=C.amber;ctx.setLineDash([2,18]);ctx.beginPath();ctx.moveTo(xs[2]+20,y);ctx.lineTo(lerp(xs[2]+20,xs[3],g),y);ctx.stroke();ctx.setLineDash([])}
- xs.forEach((x,i)=>{const reached=x<=fx+1;ctx.fillStyle=reached?C.green:i===3&&f>=1?C.amber:'#fff';ctx.strokeStyle=reached?C.green:i===3?C.amber:'#c9d8ce';ctx.lineWidth=4;ctx.beginPath();ctx.arc(x,y,13,0,7);ctx.fill();ctx.stroke()});
- ctx.restore();
- chip('5단계 중 3단계 완료',xs[2],668,{size:22,align:'center',weight:700,bg:C.green,color:'#fff',alpha:a*prog(t,ST[3]+1.4,ST[3]+1.7)});
- T('검증 결과',110,786,{size:24,weight:700,color:C.deep,alpha:a*prog(t,ST[3]+1.3,ST[3]+1.6)});
- const rs=['등록 · 1분 재선택','월별 업체 보고','공유폴더 합치기','위변조 감지'];
- let x=246;rs.forEach((lb,k)=>{const p=prog(t,ST[3]+1.35+k*.12,ST[3]+1.7+k*.12);x+=chip(lb+'  통과',x,752,{size:24,icon:P.check,bg:'#fff',alpha:a*clamp(p*2),scale:lerp(.7,1,back(p))})+14});
- const fp=eOut(prog(t,ST[3]+1.85,ST[3]+2.3));
- if(fp>0){ctx.save();ctx.globalAlpha*=a*fp;const y0=lerp(890,862,fp);rr(110,y0,1700,112,28);ctx.fillStyle='rgba(255,255,255,.9)';ctx.fill();ctx.strokeStyle=C.line;ctx.lineWidth=2;ctx.stroke();
-  ctx.fillStyle=C.green;ctx.beginPath();ctx.arc(170,y0+56,30,0,7);ctx.fill();I(P.arrow,154,y0+40,32,'#fff',2.6);
-  T('다음 단계',224,y0+50,{size:26,weight:700,color:C.deep});
-  T('리더기 도착  →  탭에 업체 카드 연결  →  실제 태그 · 공유폴더 시험  →  운영 시작',224,y0+88,{size:26,color:C.ink});ctx.restore()}
-}
-
-/* ── 장면 설명 한 줄 (처음 보는 사람용) ── */
-const CAPS={1:['식당 입구 태블릿에 업체 카드를 대고, 함께 온 인원 수만 누르면 기록이 끝납니다',902],
- 2:['식당 태블릿의 기록이 회사 공유폴더를 거쳐 사무실 PC에 자동으로 모입니다',968]};
-function caption(t){
- for(const s of [1,2]){const a=show(t,s,.7,1.1);if(a<=0)continue;const[s0,y]=CAPS[s];
-  ctx.save();ctx.globalAlpha=a;ctx.font=`500 30px ${FONT}`;const w=ctx.measureText(s0).width+72,x=960-w/2,yy=y+(1-eOut(fadeIn(t,s,.7,1.1)))*14;
-  rr(x,yy,w,66,33);ctx.fillStyle='rgba(255,255,255,.9)';ctx.fill();ctx.strokeStyle=C.line;ctx.lineWidth=2;ctx.stroke();
-  ctx.fillStyle=C.ink;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(s0,960,yy+34);ctx.restore()}
-}
-
-/* ── 공통 머리 · 장면 제목 ── */
-function header(t){
- const a=prog(t,ST[1]-.1,ST[1]+.4);if(a<=0)return;
- ctx.save();ctx.globalAlpha=a;rr(110,62,58,58,16);ctx.fillStyle=C.green;ctx.fill();I(P.logo,121,73,36,'#fff',2.2);
- T('식사딸깍 0.1',186,100,{size:30,weight:700,color:C.deep});
- ctx.font=`700 30px ${FONT}`;const w=ctx.measureText('식사딸깍 0.1').width;T('진행 보고',196+w,100,{size:26,color:C.sub});
- T('2026. 11. 22',1810,100,{size:24,color:C.sub,align:'right'});ctx.restore();
-}
-const HEADS=[null,'사용법 · 카드 한 번, 인원 한 번','구조 · 탭에서 찍고 공유폴더로 모입니다','진행 상황 · 현장 시험만 남았습니다'];
-function heading(t){
- for(let s=1;s<4;s++){const a=show(t,s,.15,.55);if(a<=0)continue;const dy=(1-eOut(fadeIn(t,s,.15,.55)))*24;
-  T(HEADS[s],120,(s===3?222:232)+dy,{size:52,weight:900,color:C.ink,alpha:a});}
-}
-
-/* ── 한 장면 그리기 ── */
-function render(t){
- t=clamp(t,0,DUR);ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,W,H);
- bg(t);header(t);heading(t);
- const s=sceneAt(t),act=activeStep(t);
- if(s<=2)wires(t);
- for(let i=0;i<5;i++){
-  const o=box(i,t);const hl=s===1&&act===i?1:0;const lift=hl?10:0;
-  drawBox(o,hl,lift);
-  const cin=fadeIn(t,s),cout=s===0?0:1-prog(t,ST[s]-.1,ST[s]+.02),prev=s-1;
-  // 이전 장면 내용은 빠르게 사라지고, 새 장면 내용은 상자가 자리 잡은 뒤 나타남
-  if(prev>=0&&cout>0)inBox(o,cout,lift,(w,h)=>drawContent(prev,i,w,h,t));
-  inBox(o,cin,lift,(w,h)=>drawContent(s,i,w,h,t));
- }
- if(s===0||t<ST[1]+.1)cover(t);
- if(s>=1&&s<=2)arrows(t);
- track(t);caption(t);
-}
-function drawContent(s,i,w,h,t){
- if(s===0){if(i===0)coverIcon(w,h,t)}
- else if(s===1){if(i<4)stepCard(i,w,h,t)}
- else if(s===2)node(i,w,h);
- else stage(i,w,h,t);
-}
-function arrows(t){
- const a=show(t,1,.55,.9);if(a<=0)return;
- for(let k=0;k<3;k++){const x=125+k*430+380+25,y=580;const p=prog(t,ST[1]+.55+k*.12,ST[1]+.85+k*.12);
-  I(P.chevron,x-18+(1-eOut(p))*-12,y-18,36,C.green,3,a*p)}
-}
-
-/* ── 재생 ── */
-let t=0,playing=true,last=performance.now(),recording=null;
-const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const $=id=>document.getElementById(id);
-const sc=$('scenes');SCENES.forEach((n,k)=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{t=ST[k]+(k?0.9:1.4);if(!playing)render(t);sync()};sc.appendChild(b)});
-function sync(){$('seek').value=t;$('time').textContent=`${(t/SPEED).toFixed(1)} / ${REAL.toFixed(1)}초`;$('play').textContent=playing?'일시정지':'재생';
- [...sc.children].forEach((b,k)=>b.classList.toggle('on',sceneAt(t)===k))}
-function loop(now){
- const dt=(now-last)/1000;last=now;
- if(playing){t+=dt*SPEED;if(t>=DUR){if(recording){t=DUR;render(t);sync();return requestAnimationFrame(loop)}t=DUR;playing=false;setTimeout(()=>{if(!playing&&t>=DUR&&!recording){t=0;playing=true}},1600)}}
- render(t);sync();requestAnimationFrame(loop);
-}
-$('play').onclick=()=>{if(recording)return;if(t>=DUR)t=0;playing=!playing;sync()};
-$('again').onclick=()=>{if(recording)return;t=0;playing=true;sync()};
-$('seek').oninput=e=>{if(recording)return;t=+e.target.value;playing=false;render(t);sync()};
-
-/* 영상 저장 (내 PC 크롬에서 열었을 때) */
-let framed=true;try{framed=window.top!==window}catch(e){framed=true}
-if(!framed&&window.MediaRecorder&&cv.captureStream){$('save').hidden=false}
-$('save').onclick=()=>{
- if(recording)return;
- const mime=['video/mp4;codecs=avc1.42E01E','video/mp4','video/webm;codecs=vp9','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));
- if(!mime){$('note').textContent='이 브라우저는 영상 저장을 지원하지 않습니다. 크롬에서 열어 주세요.';return}
- const chunks=[];const rec=new MediaRecorder(cv.captureStream(60),{mimeType:mime,videoBitsPerSecond:14e6});
- rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
- rec.onstop=()=>{const ext=mime.includes('mp4')?'mp4':'webm';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(chunks,{type:mime}));a.download=`식사딸깍_진행보고_${REALS}초.${ext}`;a.click();
-  recording=null;$('save').textContent='영상 저장';$('note').textContent=`저장했습니다 (${ext.toUpperCase()}). 다운로드 폴더를 확인하세요.`;setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
- recording=rec;$('save').textContent='녹화 중…';$('note').textContent=`${REALS}초 동안 녹화합니다. 이 창을 앞에 둔 채 기다려 주세요.`;
- t=0;playing=true;last=performance.now();render(0);rec.start();
- setTimeout(()=>{rec.stop()},REAL*1000+400);
-};
-
-(async()=>{
- try{await Promise.race([document.fonts.load(`700 40px "Noto Sans KR"`),new Promise(r=>setTimeout(r,1500))])}catch(e){}
- if(reduce&&!document.documentElement.classList.contains('kiosk')){t=DUR;playing=false}
- last=performance.now();render(t);sync();requestAnimationFrame(loop);
-})();
+/* 글자 위아래 정가운데: 이 기기의 글꼴로 실제 글자 모양(잉크)을 재서 줄 가운데로 옮김 (글꼴·기기가 달라도 맞음) */
+function mid(){const cv=document.createElement('canvas').getContext('2d');document.querySelectorAll('.mid').forEach(el=>{const s=getComputedStyle(el);cv.font=s.fontStyle+' '+s.fontWeight+' '+s.fontSize+' '+s.fontFamily;const m=cv.measureText(el.textContent.trim());const off=(m.fontBoundingBoxAscent-m.fontBoundingBoxDescent)/2-(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2;el.style.transform='translateY('+(-off).toFixed(2)+'px)'})}
+mid();addEventListener('resize',mid);document.fonts&&document.fonts.ready.then(mid);
 </script>
+</body></html>
